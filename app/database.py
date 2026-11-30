@@ -3,8 +3,9 @@ import threading
 import time
 from contextlib import contextmanager
 
+from sqlalchemy import inspect, text
 from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
-from sqlmodel import SQLModel, Session, create_engine
+from sqlmodel import Session, SQLModel, create_engine
 
 from app.config import get_settings
 
@@ -32,11 +33,30 @@ engine = create_engine(
 )
 
 
+_LISTING_COLUMN_DEFINITIONS = {
+    "description": "VARCHAR NOT NULL DEFAULT ''",
+    "property_type": "VARCHAR NOT NULL DEFAULT ''",
+    "address": "VARCHAR NOT NULL DEFAULT ''",
+    "security_deposit": "INTEGER NOT NULL DEFAULT 0",
+    "utilities_included": "VARCHAR NOT NULL DEFAULT 'no'",
+}
+
+
+def _add_missing_listing_columns() -> None:
+    existing = {column["name"] for column in inspect(engine).get_columns("listing")}
+    for name, definition in _LISTING_COLUMN_DEFINITIONS.items():
+        if name in existing:
+            continue
+        with engine.begin() as connection:
+            connection.execute(text(f"ALTER TABLE listing ADD COLUMN {name} {definition}"))
+
+
 def create_db_and_tables() -> None:
     # Ensure model modules are imported so tables are registered on metadata.
     import app.models  # noqa: F401
 
     SQLModel.metadata.create_all(engine)
+    _add_missing_listing_columns()
 
 
 def drop_all() -> None:

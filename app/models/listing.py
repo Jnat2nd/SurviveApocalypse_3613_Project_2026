@@ -7,8 +7,13 @@ class Listing(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     landlord_id: int = Field(index=True)
     title: str
+    description: str = ""
     area: str
+    property_type: str = ""
+    address: str = ""
     price: int
+    security_deposit: int = 0
+    utilities_included: str = "no"
     amenities: str = ""
     contact_phone: str
     contact_email: str
