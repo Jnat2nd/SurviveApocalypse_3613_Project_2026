@@ -549,8 +549,8 @@ class TestSubmitListingService:
         assert session.added == []
         assert session.commits == 0
 
-    def test_submit_accepts_empty_amenities_and_any_area(self, monkeypatch):
-        _patch_listings(monkeypatch, OWNER, FakeSession())
+    def test_submit_rejects_unknown_area(self, monkeypatch):
+        session = _patch_listings(monkeypatch, OWNER, FakeSession())
 
         result = listings.submit_listing(
             OWNER["id"],
@@ -562,9 +562,25 @@ class TestSubmitListingService:
             contact_email="owner@example.com",
         )
 
+        assert result["ok"] is False
+        assert result["code"] == "invalid_area"
+        assert session.added == []
+
+    def test_submit_accepts_amenity_list(self, monkeypatch):
+        _patch_listings(monkeypatch, OWNER, FakeSession())
+
+        result = listings.submit_listing(
+            OWNER["id"],
+            title="Amenity Unit",
+            area="st_augustine",
+            price=1200,
+            amenities=["WiFi", "laundry", "wifi"],
+            contact_phone="555-0100",
+            contact_email="owner@example.com",
+        )
+
         assert result["ok"] is True
-        assert result["listing"]["area"] == "unknown-district"
-        assert result["listing"]["amenities"] == ""
+        assert result["listing"]["amenities"] == "wifi,laundry"
 
     def test_parse_amenities_normalizes_and_ignores_blanks(self):
         assert listings._parse_amenities(" Wifi , Laundry , , ") == ["wifi", "laundry"]
@@ -600,6 +616,7 @@ class TestBrowseService:
         ("filters", "expected_ids"),
         [
             ({"area": "st_augustine"}, [11]),
+            ({"area": "ST_AUGUSTINE"}, [11]),
             ({"max_price": 1500}, [11]),
             ({"amenity": "gym"}, [11]),
             ({"amenity": "GYM"}, [11]),
@@ -616,6 +633,61 @@ class TestBrowseService:
         result = listings.browse_for_students(STUDENT["id"], **filters)
 
         assert [item["id"] for item in result["listings"]] == expected_ids
+
+    @pytest.mark.parametrize(
+        "filters",
+        [
+            {"area": "  "},
+            {"amenity": "  "},
+            {"max_price": ""},
+            {"sort": ""},
+        ],
+    )
+    def test_browse_ignores_empty_filter_values(self, monkeypatch, filters):
+        _patch_listings(monkeypatch, STUDENT, FakeSession([_listing(status="active")]))
+
+        result = listings.browse_for_students(STUDENT["id"], **filters)
+
+        assert result["ok"] is True
+        assert [item["id"] for item in result["listings"]] == [10]
+
+    @pytest.mark.parametrize(
+        ("sort", "expected_ids"),
+        [
+            ("price_asc", [12, 11, 13]),
+            ("price_desc", [13, 11, 12]),
+            ("price", [12, 11, 13]),
+            ("desc", [13, 11, 12]),
+        ],
+    )
+    def test_browse_sorts_by_price(self, monkeypatch, sort, expected_ids):
+        rows = [
+            _listing(status="active", id=11, price=1500),
+            _listing(status="active", id=12, price=1000),
+            _listing(status="active", id=13, price=3000),
+        ]
+        _patch_listings(monkeypatch, STUDENT, FakeSession(rows))
+
+        result = listings.browse_for_students(STUDENT["id"], sort=sort)
+
+        assert [item["id"] for item in result["listings"]] == expected_ids
+
+    @pytest.mark.parametrize(
+        ("filters", "code"),
+        [
+            ({"area": "unknown-district"}, "invalid_area"),
+            ({"sort": "newest"}, "invalid_sort"),
+            ({"max_price": "-1"}, "invalid_price_range"),
+            ({"max_price": "expensive"}, "invalid_price_range"),
+        ],
+    )
+    def test_browse_rejects_invalid_filter_values(self, monkeypatch, filters, code):
+        _patch_listings(monkeypatch, STUDENT, FakeSession([]))
+
+        result = listings.browse_for_students(STUDENT["id"], **filters)
+
+        assert result["ok"] is False
+        assert result["code"] == code
 
     @pytest.mark.parametrize("actor", [None, ADMIN, OWNER])
     def test_browse_requires_student_role(self, monkeypatch, actor):
