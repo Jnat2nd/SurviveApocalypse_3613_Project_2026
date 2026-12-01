@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from app.dependencies.auth import ApiAdminDep, ApiUserDep
@@ -27,9 +27,7 @@ class ListingBody(BaseModel):
     property_type: str = ""
     address: str = ""
     price: int
-    security_deposit: int = 0
-    utilities_included: str = "no"
-    amenities: str = ""
+    amenities: str | list[str] = ""
     contact_phone: str
     contact_email: str
     photos: str = ""
@@ -101,9 +99,10 @@ def transition(
 def browse(
     current_user: ApiUserDep,
     area: str | None = None,
-    min_price: int | None = Query(default=None, ge=0),
-    max_price: int | None = Query(default=None, ge=0),
+    min_price: str | None = None,
+    max_price: str | None = None,
     amenity: str | None = None,
+    sort: str | None = None,
 ) -> dict[str, Any]:
     result = listings.browse_for_students(
         current_user.id,
@@ -111,10 +110,18 @@ def browse(
         min_price=min_price,
         max_price=max_price,
         amenity=amenity,
+        sort=sort,
     )
     if not result.get("ok"):
-        status_code = 422 if result.get("code") == "invalid_price_range" else 403
-        raise HTTPException(status_code=status_code, detail=result.get("error"))
+        status_code = (
+            422
+            if result.get("code") in listings.BROWSE_VALIDATION_CODES
+            else 403
+        )
+        raise HTTPException(
+            status_code=status_code,
+            detail=result.get("detail", result.get("error")),
+        )
     return result
 
 

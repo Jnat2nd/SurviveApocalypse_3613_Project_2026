@@ -197,6 +197,54 @@ def test_student_browse_rejects_negative_or_inverted_price_ranges():
     assert inverted_range.status_code == 422
 
 
+def test_student_browse_sorts_by_price():
+    headers = _headers_for("student@example.com", "stud-dev")
+
+    ascending = client.get(
+        "/api/student/listings",
+        params={"sort": "price_asc"},
+        headers=headers,
+    )
+    descending = client.get(
+        "/api/student/listings",
+        params={"sort": "price_desc"},
+        headers=headers,
+    )
+
+    assert ascending.status_code == 200
+    assert descending.status_code == 200
+    ascending_prices = [item["price"] for item in ascending.json()["listings"]]
+    descending_prices = [item["price"] for item in descending.json()["listings"]]
+    assert ascending_prices == sorted(ascending_prices)
+    assert descending_prices == sorted(descending_prices, reverse=True)
+
+
+def test_student_browse_ignores_empty_query_values():
+    headers = _headers_for("student@example.com", "stud-dev")
+
+    response = client.get(
+        "/api/student/listings",
+        params={"area": "", "max_price": "", "amenity": "", "sort": ""},
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert "Verified Active Flat" in [item["title"] for item in response.json()["listings"]]
+
+
+def test_student_browse_rejects_unknown_area():
+    headers = _headers_for("student@example.com", "stud-dev")
+
+    response = client.get(
+        "/api/student/listings",
+        params={"area": "unknown_area"},
+        headers=headers,
+    )
+
+    assert response.status_code == 422
+    assert "area must be one of" in response.json()["detail"]
+
+
 def test_transition_rejects_illegal_activation_from_pending():
     pending = _admin_listing("Pending Unit")
 

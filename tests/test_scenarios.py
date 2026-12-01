@@ -418,7 +418,7 @@ class TestOwnershipWorkflows:
 class TestStudentWorkflows:
     def test_student_filters_visible_listings(self, api):
         cheap = api.submit(
-            "Filter Cheap", area="st_augustine", price=1000, amenities="wifi,gym"
+            "Filter Cheap", area="st_augustine", price=1000, amenities="wifi,study_area"
         )
         expensive = api.submit(
             "Filter Expensive", area="mount_hope", price=4000, amenities="wifi,parking"
@@ -436,14 +436,14 @@ class TestStudentWorkflows:
         assert "Filter Cheap" in by_price
         assert "Filter Expensive" not in by_price
 
-        by_amenity = [item["title"] for item in api.browse("student", amenity="gym")]
+        by_amenity = [item["title"] for item in api.browse("student", amenity="study_area")]
         assert "Filter Cheap" in by_amenity
         assert "Filter Expensive" not in by_amenity
 
         combined = [
             item["title"]
             for item in api.browse(
-                "student", area="mount_hope", max_price=2000, amenity="gym"
+                "student", area="mount_hope", max_price=2000, amenity="study_area"
             )
         ]
         assert combined == []

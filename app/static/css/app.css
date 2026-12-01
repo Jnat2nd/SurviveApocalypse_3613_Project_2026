@@ -445,6 +445,66 @@ a {
   border: 1px solid color-mix(in srgb, var(--brand-ink) 25%, transparent);
 }
 
+/* —— Student listings —— */
+.listings-filter-panel,
+.listing-card,
+.listings-empty-state {
+  border-radius: 0.9rem;
+}
+
+.listings-filter-panel .form-label {
+  font-size: 0.84rem;
+}
+
+.listings-filter-panel .form-control,
+.listings-filter-panel .form-select,
+.listings-filter-panel .input-group-text {
+  border-color: color-mix(in srgb, var(--brand-ink) 14%, transparent);
+}
+
+.listings-filter-panel .input-group-text {
+  background: #f6faf7;
+  color: var(--brand-muted);
+  font-weight: 600;
+}
+
+.listing-card {
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.listing-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 0.75rem 1.5rem rgba(20, 36, 28, 0.08) !important;
+}
+
+.listing-price {
+  font-family: var(--brand-font-display);
+  font-size: clamp(1.35rem, 2.4vw, 1.7rem);
+  font-weight: 700;
+  color: var(--brand-ink);
+  line-height: 1.2;
+}
+
+.amenity-chip {
+  background: color-mix(in srgb, var(--brand-accent-2) 12%, #fff);
+  border-color: color-mix(in srgb, var(--brand-accent-2) 25%, transparent) !important;
+  color: var(--brand-ink);
+}
+
+.contact-link {
+  color: var(--brand-ink);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.contact-link:hover {
+  color: var(--brand-accent);
+}
+
+.listings-empty-state {
+  border: 1px dashed color-mix(in srgb, var(--brand-ink) 18%, transparent);
+}
+
 /* —— Ops config —— */
 .cfg-body {
   background: var(--brand-bg);

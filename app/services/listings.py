@@ -21,14 +21,126 @@ from app.services.lifecycle import (
 )
 
 ALLOWED_AREAS = {"st_augustine", "mount_hope"}
+SORT_OPTIONS = {"price_asc", "price_desc"}
+BROWSE_VALIDATION_CODES = {"invalid_price_range", "invalid_area", "invalid_sort"}
+AMENITY_LABELS = {
+    "air_conditioning": "Air Conditioning",
+    "backyard": "Backyard",
+    "balcony": "Balcony",
+    "bike-storage": "Bike Storage",
+    "desk": "Desk",
+    "dishwasher": "Dishwasher",
+    "ensuite": "Ensuite",
+    "furnished": "Furnished",
+    "garden": "Garden",
+    "gym": "Gym",
+    "laundry": "Laundry",
+    "parking": "Parking",
+    "river-view": "River View",
+    "security": "Security",
+    "shared-kitchen": "Shared Kitchen",
+    "storage": "Storage",
+    "study_area": "Study Area",
+    "utilities_included": "Utilities Included",
+    "wifi": "WiFi",
+}
+AMENITY_OPTIONS = list(AMENITY_LABELS.keys())
+ALLOWED_AMENITIES = set(AMENITY_OPTIONS)
+SORT_ALIASES = {
+    "asc": "price_asc",
+    "ascending": "price_asc",
+    "desc": "price_desc",
+    "descending": "price_desc",
+    "price": "price_asc",
+    "price_asc": "price_asc",
+    "price_desc": "price_desc",
+}
 
 
 def _now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _parse_amenities(raw: str) -> list[str]:
-    return [a.strip().lower() for a in (raw or "").split(",") if a.strip()]
+def _clean_optional_text(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _parse_amenities(raw: Any) -> list[str]:
+    if isinstance(raw, list):
+        values = raw
+    else:
+        values = str(raw or "").split(",")
+    tokens: list[str] = []
+    seen: set[str] = set()
+    for value in values:
+        token = str(value).strip().lower().replace(" ", "_").replace("-", "_")
+        if not token or token in seen:
+            continue
+        seen.add(token)
+        tokens.append(token)
+    return tokens
+
+
+def _normalize_amenities(raw: Any) -> str:
+    return ",".join(_parse_amenities(raw))
+
+
+def _normalize_sort(value: Any) -> str | None:
+    text = _clean_optional_text(value)
+    if text is None:
+        return None
+    normalized = text.lower().replace(":", "_").replace("-", "_").replace(" ", "_")
+    if normalized in {"default", "none"}:
+        return None
+    return SORT_ALIASES.get(normalized, normalized)
+
+
+def _price_error(
+    name: str,
+    error_type: str,
+    message: str,
+    value: Any,
+) -> dict[str, Any]:
+    return {
+        "ok": False,
+        "code": "invalid_price_range",
+        "error": message,
+        "field": name,
+        "detail": [
+            {
+                "type": error_type,
+                "loc": ["query", name],
+                "msg": message,
+                "input": value,
+            }
+        ],
+    }
+
+
+def _parse_price(value: Any, name: str) -> tuple[int | None, dict[str, Any] | None]:
+    text = _clean_optional_text(value)
+    if text is None:
+        return None, None
+    try:
+        parsed = int(text)
+    except (TypeError, ValueError):
+        return None, _price_error(
+            name,
+            "int_parsing",
+            f"{name} must be a non-negative integer",
+            value,
+        )
+    if parsed < 0:
+        return None, _price_error(
+            name,
+            "greater_than_equal",
+            f"{name} must be non-negative",
+            value,
+        )
+    return parsed, None
 
 
 def submit_listing(
@@ -37,7 +149,7 @@ def submit_listing(
     title: str,
     area: str,
     price: int,
-    amenities: str,
+    amenities: Any = "",
     contact_phone: str,
     contact_email: str,
     description: str = "",
@@ -50,10 +162,24 @@ def submit_listing(
     user = get_user(landlord_id)
     if not user or user["role"] != "landlord":
         return {"ok": False, "error": "landlords only"}
-    # DEFECT: area not restricted to ALLOWED_AREAS
+    area = str(area or "").strip().lower()
+    if area not in ALLOWED_AREAS:
+        return {
+            "ok": False,
+            "code": "invalid_area",
+            "error": f"area must be one of {sorted(ALLOWED_AREAS)}",
+        }
     if price <= 0:
         return {"ok": False, "error": "price must be positive"}
-    # DEFECT: empty amenities allowed
+    amenity_tokens = _parse_amenities(amenities)
+    invalid_amenities = [token for token in amenity_tokens if token not in ALLOWED_AMENITIES]
+    if invalid_amenities:
+        return {
+            "ok": False,
+            "code": "invalid_amenity",
+            "error": f"amenities must be from {AMENITY_OPTIONS}",
+        }
+    amenities = ",".join(amenity_tokens)
 
     with Session(engine) as session:
         initial_fields = fields_for_status("pending")
@@ -124,9 +250,10 @@ def browse_for_students(
     student_id: int,
     *,
     area: str | None = None,
-    min_price: int | None = None,
-    max_price: int | None = None,
+    min_price: int | str | None = None,
+    max_price: int | str | None = None,
     amenity: str | None = None,
+    sort: str | None = None,
 ) -> dict[str, Any]:
     student = get_user(student_id)
     if not is_eligible_student(student):
@@ -137,26 +264,43 @@ def browse_for_students(
         )
         return {"ok": False, "error": error}
 
-    if min_price is not None and min_price < 0:
+    area = _clean_optional_text(area)
+    if area is not None:
+        area = area.lower()
+        if area not in ALLOWED_AREAS:
+            return {
+                "ok": False,
+                "code": "invalid_area",
+                "error": f"area must be one of {sorted(ALLOWED_AREAS)}",
+            }
+
+    sort = _normalize_sort(sort)
+    if sort is not None and sort not in SORT_OPTIONS:
         return {
             "ok": False,
-            "code": "invalid_price_range",
-            "error": "min_price must be non-negative",
-        }
-    if max_price is not None and max_price < 0:
-        return {
-            "ok": False,
-            "code": "invalid_price_range",
-            "error": "max_price must be non-negative",
-        }
-    if min_price is not None and max_price is not None and min_price > max_price:
-        return {
-            "ok": False,
-            "code": "invalid_price_range",
-            "error": "min_price must not exceed max_price",
+            "code": "invalid_sort",
+            "error": f"sort must be one of {sorted(SORT_OPTIONS)}",
         }
 
-    required_amenities = set(_parse_amenities(amenity or ""))
+    min_value, error = _parse_price(min_price, "min_price")
+    if error:
+        return error
+    max_value, error = _parse_price(max_price, "max_price")
+    if error:
+        return error
+    if min_value is not None and max_value is not None and min_value > max_value:
+        return _price_error(
+            "min_price",
+            "value_error",
+            "min_price must not exceed max_price",
+            min_price,
+        )
+
+    if isinstance(amenity, list):
+        required_amenities = set(_parse_amenities(amenity))
+    else:
+        amenity = _clean_optional_text(amenity)
+        required_amenities = set(_parse_amenities(amenity or ""))
 
     with Session(engine) as session:
         rows = session.exec(select(Listing).order_by(Listing.id)).all()
@@ -166,11 +310,11 @@ def browse_for_students(
     for item in items:
         if not visible_to_students(item):
             continue
-        if area and item["area"] != area:
+        if area and str(item["area"]).strip().lower() != area:
             continue
-        if min_price is not None and int(item["price"]) < min_price:
+        if min_value is not None and int(item["price"]) < min_value:
             continue
-        if max_price is not None and int(item["price"]) > max_price:
+        if max_value is not None and int(item["price"]) > max_value:
             continue
         available_amenities = set(_parse_amenities(item["amenities"]))
         if required_amenities and not required_amenities.issubset(
@@ -178,6 +322,11 @@ def browse_for_students(
         ):
             continue
         results.append(item)
+
+    if sort == "price_asc":
+        results.sort(key=lambda item: (int(item["price"]), int(item.get("id") or 0)))
+    elif sort == "price_desc":
+        results.sort(key=lambda item: (-int(item["price"]), int(item.get("id") or 0)))
     return {"ok": True, "listings": results}
 
 
