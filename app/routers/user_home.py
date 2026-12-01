@@ -12,16 +12,10 @@ AREA_OPTIONS = [
 ]
 AREA_LABELS = {option["value"]: option["label"] for option in AREA_OPTIONS}
 AMENITY_OPTIONS = [
-    {"value": "wifi", "label": "WiFi"},
-    {"value": "parking", "label": "Parking"},
-    {"value": "laundry", "label": "Laundry"},
-    {"value": "furnished", "label": "Furnished"},
-    {"value": "air_conditioning", "label": "Air Conditioning"},
-    {"value": "utilities_included", "label": "Utilities Included"},
-    {"value": "security", "label": "Security"},
-    {"value": "study_area", "label": "Study Area"},
+    {"value": value, "label": label}
+    for value, label in listing_service.AMENITY_LABELS.items()
 ]
-AMENITY_LABELS = {option["value"]: option["label"] for option in AMENITY_OPTIONS}
+AMENITY_LABELS = dict(listing_service.AMENITY_LABELS)
 
 
 def _format_area(value: str | None) -> str:

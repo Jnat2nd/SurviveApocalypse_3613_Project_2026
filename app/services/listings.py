@@ -23,16 +23,28 @@ from app.services.lifecycle import (
 ALLOWED_AREAS = {"st_augustine", "mount_hope"}
 SORT_OPTIONS = {"price_asc", "price_desc"}
 BROWSE_VALIDATION_CODES = {"invalid_price_range", "invalid_area", "invalid_sort"}
-AMENITY_OPTIONS = [
-    "wifi",
-    "parking",
-    "laundry",
-    "furnished",
-    "air_conditioning",
-    "utilities_included",
-    "security",
-    "study_area",
-]
+AMENITY_LABELS = {
+    "air_conditioning": "Air Conditioning",
+    "backyard": "Backyard",
+    "balcony": "Balcony",
+    "bike-storage": "Bike Storage",
+    "desk": "Desk",
+    "dishwasher": "Dishwasher",
+    "ensuite": "Ensuite",
+    "furnished": "Furnished",
+    "garden": "Garden",
+    "gym": "Gym",
+    "laundry": "Laundry",
+    "parking": "Parking",
+    "river-view": "River View",
+    "security": "Security",
+    "shared-kitchen": "Shared Kitchen",
+    "storage": "Storage",
+    "study_area": "Study Area",
+    "utilities_included": "Utilities Included",
+    "wifi": "WiFi",
+}
+AMENITY_OPTIONS = list(AMENITY_LABELS.keys())
 ALLOWED_AMENITIES = set(AMENITY_OPTIONS)
 SORT_ALIASES = {
     "asc": "price_asc",

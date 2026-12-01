@@ -93,6 +93,9 @@ def test_listings_page_renders_filter_form():
     assert "Maximum price" in response.text
     assert 'name="amenity" type="checkbox" value="wifi"' in response.text
     assert 'name="amenity" type="checkbox" value="air_conditioning"' in response.text
+    assert 'name="amenity" type="checkbox" value="desk"' in response.text
+    assert 'name="amenity" type="checkbox" value="dishwasher"' in response.text
+    assert 'name="amenity" type="checkbox" value="backyard"' in response.text
     assert 'name="sort"' in response.text
     assert 'value="price_asc"' in response.text
     assert "Price ascending" in response.text

@@ -587,6 +587,31 @@ class TestSubmitListingService:
         assert listings._parse_amenities("") == []
         assert listings._parse_amenities(None) == []
 
+    def test_canonical_amenities_cover_seed_and_ui(self):
+        expected = {
+            "air_conditioning",
+            "backyard",
+            "balcony",
+            "bike-storage",
+            "desk",
+            "dishwasher",
+            "ensuite",
+            "furnished",
+            "garden",
+            "gym",
+            "laundry",
+            "parking",
+            "river-view",
+            "security",
+            "shared-kitchen",
+            "storage",
+            "study_area",
+            "utilities_included",
+            "wifi",
+        }
+        assert set(listings.AMENITY_OPTIONS) == expected
+        assert listings.ALLOWED_AMENITIES == expected
+
     def test_now_uses_utc_without_microseconds(self):
         value = listings._now()
         parsed = datetime.fromisoformat(value)
