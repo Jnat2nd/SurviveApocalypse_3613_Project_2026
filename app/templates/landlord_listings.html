@@ -7,7 +7,10 @@
       <h1>Landlord listings</h1>
       <p class="text-body-secondary mb-0">Your submitted accommodation listings and their current status.</p>
     </div>
-    <a class="btn btn-outline-secondary" href="{{ url_for('user_home_view') }}">Back to home</a>
+    <div class="d-flex flex-wrap gap-2">
+      <a class="btn btn-primary" href="{{ url_for('landlord_listing_new_view') }}">New listing</a>
+      <a class="btn btn-outline-secondary" href="{{ url_for('user_home_view') }}">Back to home</a>
+    </div>
   </div>
 
   {% if error %}
@@ -19,8 +22,13 @@
       <article class="card h-100">
         <div class="card-body">
           <h2 class="h5 card-title">{{ listing.title | e }}</h2>
+          {% if listing.description %}<p class="card-text mb-2">{{ listing.description | e }}</p>{% endif %}
           <p class="card-text mb-2"><strong>Area:</strong> {{ listing.area | e }}</p>
+          {% if listing.property_type %}<p class="card-text mb-2"><strong>Type:</strong> {{ listing.property_type | e }}</p>{% endif %}
+          {% if listing.address %}<p class="card-text mb-2"><strong>Address:</strong> {{ listing.address | e }}</p>{% endif %}
           <p class="card-text mb-2"><strong>Price:</strong> {{ listing.price | e }}</p>
+          {% if listing.security_deposit %}<p class="card-text mb-2"><strong>Security deposit:</strong> {{ listing.security_deposit | e }}</p>{% endif %}
+          <p class="card-text mb-2"><strong>Utilities included:</strong> {{ listing.utilities_included | e }}</p>
           <p class="card-text mb-2"><strong>Amenities:</strong> {{ listing.amenities | e }}</p>
           <p class="card-text mb-0"><strong>Status:</strong> {{ listing.status | e }}</p>
         </div>

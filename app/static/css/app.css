@@ -575,6 +575,31 @@ table.cfg th {
   border: none;
 }
 
+.listing-form-page .form-card {
+  border: 1px solid color-mix(in srgb, var(--brand-sidebar-text) 28%, transparent);
+  border-radius: var(--brand-radius);
+  overflow: hidden;
+}
+
+.listing-form-page .form-card .card-header {
+  background: color-mix(in srgb, var(--brand-surface) 82%, var(--brand-accent-2));
+  border-bottom: 1px solid color-mix(in srgb, var(--brand-sidebar-text) 28%, transparent);
+  padding: 0.9rem 1.25rem;
+}
+
+.listing-form-page .form-card .card-header h2 {
+  font-family: var(--brand-font-display);
+  letter-spacing: -0.02em;
+}
+
+.listing-form-page .form-card .card-body {
+  padding: 1.25rem;
+}
+
+.listing-form-page .form-label {
+  font-weight: 600;
+}
+
 /* —— Reduced motion —— */
 @media (prefers-reduced-motion: reduce) {
   .pane-grid,

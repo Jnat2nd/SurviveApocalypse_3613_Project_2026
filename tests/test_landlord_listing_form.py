@@ -1,0 +1,258 @@
+import re
+from pathlib import Path
+
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+from sqlmodel import Session, select
+
+from app.models.listing import Listing
+from app.models.user import User
+from app.routers import accommodation, landlord_listing
+
+VALID_FORM = {
+    "title": "Garden Studio",
+    "description": "A bright studio with a private garden.",
+    "area": "st_augustine",
+    "property_type": "studio",
+    "address": "12 Oak Street",
+    "price": "1850",
+    "security_deposit": "500",
+    "utilities_included": "yes",
+    "amenities": ["wifi", "laundry", "furnished"],
+    "contact_phone": "555-0199",
+    "contact_email": "landlord2@example.com",
+}
+
+GENERATED_NAME_PATTERN = re.compile(r"^[0-9a-f]{32}\.(jpg|jpeg|png|webp)$")
+
+
+@pytest.fixture
+def isolated_upload_dir(tmp_path, monkeypatch):
+    monkeypatch.setattr(landlord_listing, "UPLOAD_DIR", tmp_path)
+    return tmp_path
+
+
+def _upload(filename, content=b"image-bytes", content_type="image/jpeg"):
+    return ("photos", (filename, content, content_type))
+
+
+def _sign_in(client: TestClient, username="landlord", password="land-dev"):
+    response = client.post(
+        "/login",
+        data={"username": username, "password": password},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert "access_token" in client.cookies
+    return client
+
+
+def test_uploads_use_existing_static_image_directory():
+    assert landlord_listing.UPLOAD_DIR == Path("app/static/img")
+
+
+def test_unauthenticated_visitor_is_redirected_to_login(client):
+    response = client.get("/landlord/listings/new", follow_redirects=False)
+
+    assert response.status_code == 303
+    assert response.headers["location"].endswith("/login")
+
+
+def test_student_and_admin_are_redirected_to_dashboards(client):
+    _sign_in(client, "student", "stud-dev")
+    student_response = client.get("/landlord/listings/new", follow_redirects=False)
+    assert student_response.status_code == 303
+    assert student_response.headers["location"].endswith("/app")
+
+    client.cookies.clear()
+    _sign_in(client, "admin", "admin-dev")
+    admin_response = client.get("/landlord/listings/new", follow_redirects=False)
+    assert admin_response.status_code == 303
+    assert admin_response.headers["location"].endswith("/admin")
+
+
+def test_landlord_can_open_the_listing_form(client):
+    _sign_in(client)
+
+    response = client.get("/landlord/listings/new")
+
+    assert response.status_code == 200
+    assert "Create a listing" in response.text
+    assert "1. Property Information" in response.text
+    assert "2. Pricing Information" in response.text
+    assert "3. Amenities" in response.text
+    assert "4. Contact Information" in response.text
+    assert "5. Images" in response.text
+    assert 'name="amenities" value="wifi"' in response.text
+    assert 'name="amenities" value="security_cameras"' in response.text
+    assert 'type="file"' in response.text
+    assert "multiple" in response.text
+    assert 'accept=".jpg,.jpeg,.png,.webp' in response.text
+    assert "Image Filenames" not in response.text
+    assert "Maximum 5MB per image." in response.text
+    assert "Submit Listing" in response.text
+
+
+def test_uploaded_images_are_saved_and_recorded_on_listing(client, engine, isolated_upload_dir):
+    _sign_in(client, "landlord2", "land-dev")
+    files = [
+        _upload("front.jpg", b"front-bytes", "image/jpeg"),
+        _upload("back.png", b"back-bytes", "image/png"),
+    ]
+
+    response = client.post(
+        "/landlord/listings/new",
+        data=VALID_FORM,
+        files=files,
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    assert response.headers["location"].endswith("/landlord/listings")
+    with Session(engine) as session:
+        created = session.exec(select(Listing).where(Listing.title == "Garden Studio")).one()
+        owner = session.exec(select(User).where(User.email == "landlord2@example.com")).one()
+    assert created.landlord_id == owner.id
+    assert created.description == "A bright studio with a private garden."
+    assert created.property_type == "studio"
+    assert created.address == "12 Oak Street"
+    assert created.price == 1850
+    assert created.security_deposit == 500
+    assert created.utilities_included == "yes"
+    assert created.amenities == "wifi,laundry,furnished"
+    assert created.contact_phone == "555-0199"
+    assert created.contact_email == "landlord2@example.com"
+    assert created.status == "pending"
+
+    saved_names = created.photos.split(",")
+    assert len(saved_names) == 2
+    assert saved_names[0] != saved_names[1]
+    for name, expected_bytes, expected_suffix in zip(
+        saved_names,
+        [b"front-bytes", b"back-bytes"],
+        [".jpg", ".png"],
+    ):
+        assert GENERATED_NAME_PATTERN.fullmatch(name)
+        assert name.endswith(expected_suffix)
+        path = isolated_upload_dir / name
+        assert path.exists()
+        assert path.read_bytes() == expected_bytes
+
+
+def test_form_submission_reuses_existing_api_handler(monkeypatch, client, isolated_upload_dir):
+    _sign_in(client)
+    captured = {}
+
+    def fake_submit(body, current_user):
+        captured["body"] = body
+        captured["user"] = current_user
+        return {"ok": True, "listing": {}}
+
+    monkeypatch.setattr(accommodation, "submit", fake_submit)
+
+    response = client.post(
+        "/landlord/listings/new",
+        data=VALID_FORM,
+        files=[_upload("unit.jpeg", b"unit-bytes", "image/jpeg")],
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    assert captured["body"].title == "Garden Studio"
+    assert captured["body"].amenities == "wifi,laundry,furnished"
+    assert GENERATED_NAME_PATTERN.fullmatch(captured["body"].photos)
+    assert captured["body"].photos.endswith(".jpeg")
+    assert captured["user"].role == "landlord"
+
+
+@pytest.mark.parametrize(
+    ("filename", "content_type"),
+    [("evil.gif", "image/gif"), ("note.png", "text/plain")],
+)
+def test_unsupported_image_types_are_rejected(
+    client,
+    isolated_upload_dir,
+    filename,
+    content_type,
+):
+    _sign_in(client)
+
+    response = client.post(
+        "/landlord/listings/new",
+        data=VALID_FORM,
+        files=[_upload(filename, b"invalid", content_type)],
+    )
+
+    assert response.status_code == 422
+    assert "Only JPG, JPEG, PNG, and WebP images are allowed." in response.text
+    assert list(isolated_upload_dir.iterdir()) == []
+
+
+def test_images_larger_than_5mb_are_rejected(client, isolated_upload_dir):
+    _sign_in(client)
+
+    response = client.post(
+        "/landlord/listings/new",
+        data=VALID_FORM,
+        files=[_upload("large.jpg", b"x" * (5 * 1024 * 1024 + 1), "image/jpeg")],
+    )
+
+    assert response.status_code == 422
+    assert "larger than 5MB" in response.text
+    assert list(isolated_upload_dir.iterdir()) == []
+
+
+def test_backend_validation_errors_remove_uploaded_files(monkeypatch, client, isolated_upload_dir):
+    _sign_in(client)
+
+    def failing_submit(body, current_user):
+        raise HTTPException(status_code=400, detail="price must be positive")
+
+    monkeypatch.setattr(accommodation, "submit", failing_submit)
+
+    response = client.post(
+        "/landlord/listings/new",
+        data=VALID_FORM,
+        files=[_upload("front.jpg", b"front-bytes", "image/jpeg")],
+    )
+
+    assert response.status_code == 400
+    assert "price must be positive" in response.text
+    assert list(isolated_upload_dir.iterdir()) == []
+
+
+def test_required_field_errors_are_rendered_under_fields(client):
+    _sign_in(client)
+
+    response = client.post("/landlord/listings/new", data={})
+
+    assert response.status_code == 422
+    assert "Title is required." in response.text
+    assert "Description is required." in response.text
+    assert "Area or location is required." in response.text
+    assert "Monthly rent is required." in response.text
+    assert "Contact phone is required." in response.text
+    assert "Contact email is required." in response.text
+    assert 'data-field-error="title"' in response.text
+
+
+def test_invalid_price_and_email_are_rejected(client):
+    _sign_in(client)
+    payload = {**VALID_FORM, "price": "-5", "contact_email": "not-an-email"}
+
+    response = client.post("/landlord/listings/new", data=payload)
+
+    assert response.status_code == 422
+    assert "Monthly rent must be positive." in response.text
+    assert "Enter a valid email address." in response.text
+
+
+def test_success_message_is_shown_after_redirect(client):
+    _sign_in(client)
+
+    response = client.post("/landlord/listings/new", data=VALID_FORM, follow_redirects=True)
+
+    assert response.status_code == 200
+    assert "Listing submitted successfully" in response.text
+    assert "Garden Studio" in response.text

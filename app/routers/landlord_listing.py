@@ -1,0 +1,272 @@
+import re
+import uuid
+from pathlib import Path
+from typing import Any
+
+from fastapi import HTTPException, Request, status
+from fastapi.responses import HTMLResponse, RedirectResponse
+from starlette.datastructures import FormData, UploadFile
+
+from app.dependencies.auth import get_current_user
+from app.dependencies.session import SessionDep
+from app.models.user import User
+from app.routers import accommodation
+from app.utilities.flash import flash
+
+from . import router, templates
+
+AMENITY_OPTIONS = (
+    ("wifi", "WiFi"),
+    ("air_conditioning", "Air Conditioning"),
+    ("parking", "Parking"),
+    ("laundry", "Laundry"),
+    ("furnished", "Furnished"),
+    ("security_cameras", "Security Cameras"),
+    ("water_included", "Water Included"),
+    ("electricity_included", "Electricity Included"),
+)
+
+VALID_AMENITIES = {value for value, _ in AMENITY_OPTIONS}
+PROPERTY_TYPES = ("house", "apartment", "studio", "room", "townhouse", "other")
+AREAS = ("st_augustine", "mount_hope")
+UPLOAD_DIR = Path("app/static/img")
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+ALLOWED_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
+ALLOWED_IMAGE_CONTENT_TYPES = {"image/jpeg", "image/jpg", "image/png", "image/webp"}
+
+DEFAULT_VALUES = {
+    "title": "",
+    "description": "",
+    "area": "",
+    "property_type": "apartment",
+    "address": "",
+    "price": "",
+    "security_deposit": "",
+    "utilities_included": "no",
+    "contact_phone": "",
+    "contact_email": "",
+}
+
+EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+async def _landlord_or_redirect(
+    request: Request,
+    db: SessionDep,
+) -> tuple[User | None, RedirectResponse | None]:
+    try:
+        user = await get_current_user(request, db)
+    except HTTPException:
+        return None, RedirectResponse(
+            url=request.url_for("login_view"),
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+
+    if user.role != "landlord":
+        destination = "admin_home_view" if user.role == "admin" else "user_home_view"
+        return None, RedirectResponse(
+            url=request.url_for(destination),
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+
+    return user, None
+
+
+def _read_form(form: FormData) -> dict[str, Any]:
+    values = dict(DEFAULT_VALUES)
+    for key in DEFAULT_VALUES:
+        raw_value = form.get(key, "")
+        values[key] = str(raw_value).strip() if raw_value is not None else ""
+    values["amenities"] = [str(item).strip().lower() for item in form.getlist("amenities")]
+    return values
+
+
+def _validate(values: dict[str, Any]) -> tuple[dict[str, str], int, int]:
+    errors: dict[str, str] = {}
+    required_messages = {
+        "title": "Title is required.",
+        "description": "Description is required.",
+        "area": "Area or location is required.",
+        "price": "Monthly rent is required.",
+        "contact_phone": "Contact phone is required.",
+        "contact_email": "Contact email is required.",
+    }
+    for field, message in required_messages.items():
+        if not values.get(field):
+            errors[field] = message
+
+    price = 0
+    if values["price"]:
+        try:
+            price = int(values["price"])
+        except ValueError:
+            errors["price"] = "Enter a whole number for monthly rent."
+        else:
+            if price <= 0:
+                errors["price"] = "Monthly rent must be positive."
+    elif "price" not in errors:
+        errors["price"] = "Monthly rent is required."
+
+    deposit = 0
+    if values["security_deposit"]:
+        try:
+            deposit = int(values["security_deposit"])
+        except ValueError:
+            errors["security_deposit"] = "Enter a whole number for the security deposit."
+        else:
+            if deposit < 0:
+                errors["security_deposit"] = "Security deposit cannot be negative."
+
+    email = values["contact_email"]
+    if email and not EMAIL_PATTERN.fullmatch(email):
+        errors["contact_email"] = "Enter a valid email address."
+
+    return errors, price, deposit
+
+
+def _allowed_image_suffix(upload: UploadFile) -> str | None:
+    suffix = Path(upload.filename or "").suffix.lower()
+    content_type = (upload.content_type or "").lower()
+    if suffix not in ALLOWED_IMAGE_SUFFIXES:
+        return None
+    if content_type and content_type not in ALLOWED_IMAGE_CONTENT_TYPES:
+        return None
+    return suffix
+
+
+async def _read_images(
+    uploads: list[UploadFile],
+) -> tuple[list[tuple[str, bytes]], dict[str, str]]:
+    prepared: list[tuple[str, bytes]] = []
+    errors: dict[str, str] = {}
+    for upload in uploads:
+        if not upload.filename:
+            await upload.close()
+            continue
+
+        suffix = _allowed_image_suffix(upload)
+        if suffix is None:
+            errors["photos"] = "Only JPG, JPEG, PNG, and WebP images are allowed."
+            await upload.close()
+            continue
+
+        content = await upload.read(MAX_IMAGE_BYTES + 1)
+        await upload.close()
+        if len(content) > MAX_IMAGE_BYTES:
+            errors["photos"] = f"{upload.filename} is larger than 5MB."
+            continue
+        prepared.append((suffix, content))
+
+    return prepared, errors
+
+
+def _save_images(prepared: list[tuple[str, bytes]]) -> list[Path]:
+    saved: list[Path] = []
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    for suffix, content in prepared:
+        while True:
+            path = UPLOAD_DIR / f"{uuid.uuid4().hex}{suffix}"
+            if not path.exists():
+                break
+        path.write_bytes(content)
+        saved.append(path)
+    return saved
+
+
+def _render_form(
+    request: Request,
+    user: User,
+    values: dict[str, Any],
+    errors: dict[str, str] | None = None,
+    submit_error: str | None = None,
+    status_code: int = status.HTTP_200_OK,
+) -> HTMLResponse:
+    return templates.TemplateResponse(
+        request=request,
+        name="landlord_listing_form.html",
+        context={
+            "user": user,
+            "values": values,
+            "errors": errors or {},
+            "submit_error": submit_error,
+            "amenity_options": AMENITY_OPTIONS,
+            "property_types": PROPERTY_TYPES,
+            "areas": AREAS,
+        },
+        status_code=status_code,
+    )
+
+
+@router.get(
+    "/landlord/listings/new",
+    response_class=HTMLResponse,
+    name="landlord_listing_new_view",
+)
+async def landlord_listing_new_view(request: Request, db: SessionDep):
+    user, redirect = await _landlord_or_redirect(request, db)
+    if redirect is not None:
+        return redirect
+    return _render_form(request, user, dict(DEFAULT_VALUES))
+
+
+@router.post(
+    "/landlord/listings/new",
+    response_class=HTMLResponse,
+    name="landlord_listing_new_action",
+)
+async def landlord_listing_new_action(request: Request, db: SessionDep):
+    user, redirect = await _landlord_or_redirect(request, db)
+    if redirect is not None:
+        return redirect
+
+    form = await request.form()
+    values = _read_form(form)
+    errors, price, deposit = _validate(values)
+
+    uploads = [item for item in form.getlist("photos") if isinstance(item, UploadFile)]
+    prepared_images, upload_errors = await _read_images(uploads)
+    errors.update(upload_errors)
+    if errors:
+        return _render_form(
+            request,
+            user,
+            values,
+            errors=errors,
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        )
+
+    saved_images = _save_images(prepared_images)
+    body = accommodation.ListingBody(
+        title=values["title"],
+        description=values["description"],
+        area=values["area"],
+        property_type=values["property_type"],
+        address=values["address"],
+        price=price,
+        security_deposit=deposit,
+        utilities_included=values["utilities_included"],
+        amenities=",".join(amenity for amenity in values["amenities"] if amenity in VALID_AMENITIES),
+        contact_phone=values["contact_phone"],
+        contact_email=values["contact_email"],
+        photos=",".join(path.name for path in saved_images),
+    )
+
+    try:
+        accommodation.submit(body, user)
+    except HTTPException as exc:
+        for path in saved_images:
+            path.unlink(missing_ok=True)
+        detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
+        return _render_form(
+            request,
+            user,
+            values,
+            submit_error=detail,
+            status_code=exc.status_code,
+        )
+
+    flash(request, "Listing submitted successfully. It is now pending review.", "success")
+    return RedirectResponse(
+        url=request.url_for("landlord_listings_view"),
+        status_code=status.HTTP_303_SEE_OTHER,
+    )

@@ -1,0 +1,267 @@
+{% extends "authenticated-base.html" %}
+{% block title %}New Listing · NestLink{% endblock %}
+
+{% macro field_error(name) %}
+  {% if errors.get(name) %}
+  <div class="invalid-feedback d-block" data-field-error="{{ name }}">{{ errors[name] | e }}</div>
+  {% endif %}
+{% endmacro %}
+
+{% block subpage_content %}
+<section class="listing-form-page">
+  <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
+    <div>
+      <h1>Create a listing</h1>
+      <p class="text-body-secondary mb-0">Add the details students need to decide whether a property fits them. Required fields are marked with an asterisk.</p>
+    </div>
+    <a class="btn btn-outline-secondary" href="{{ url_for('landlord_listings_view') }}">Back to my listings</a>
+  </div>
+
+  {% if submit_error %}
+  <div class="alert alert-danger" role="alert">{{ submit_error | e }}</div>
+  {% endif %}
+
+  <form id="listing-form" method="post" action="{{ url_for('landlord_listing_new_action') }}" enctype="multipart/form-data" novalidate>
+    <div class="row g-4">
+      <div class="col-12">
+        <div class="card form-card">
+          <div class="card-header"><h2 class="h5 mb-0">1. Property Information</h2></div>
+          <div class="card-body">
+            <div class="mb-3">
+              <label class="form-label" for="title">Title <span class="text-danger">*</span></label>
+              <input class="form-control{% if errors.get('title') %} is-invalid{% endif %}" type="text" id="title" name="title" value="{{ values.title | e }}" placeholder="e.g. Sunny two-bedroom near campus" required>
+              {{ field_error('title') }}
+            </div>
+            <div class="mb-3">
+              <label class="form-label" for="description">Description <span class="text-danger">*</span></label>
+              <textarea class="form-control{% if errors.get('description') %} is-invalid{% endif %}" id="description" name="description" rows="4" placeholder="Describe the property, nearby amenities, and what makes it a good home." required>{{ values.description | e }}</textarea>
+              {{ field_error('description') }}
+            </div>
+            <div class="row g-3">
+              <div class="col-md-6">
+                <label class="form-label" for="area">Area / Location <span class="text-danger">*</span></label>
+                <input class="form-control{% if errors.get('area') %} is-invalid{% endif %}" type="text" id="area" name="area" list="area-options" value="{{ values.area | e }}" placeholder="e.g. st_augustine" required>
+                <datalist id="area-options">
+                  {% for area in areas %}<option value="{{ area }}"></option>{% endfor %}
+                </datalist>
+                {{ field_error('area') }}
+              </div>
+              <div class="col-md-6">
+                <label class="form-label" for="property_type">Property Type</label>
+                <select class="form-select{% if errors.get('property_type') %} is-invalid{% endif %}" id="property_type" name="property_type">
+                  {% for property_type in property_types %}
+                  <option value="{{ property_type }}" {% if values.property_type == property_type %}selected{% endif %}>{{ property_type | capitalize }}</option>
+                  {% endfor %}
+                </select>
+                {{ field_error('property_type') }}
+              </div>
+            </div>
+            <div class="mt-3">
+              <label class="form-label" for="address">Address <span class="text-body-secondary">(optional)</span></label>
+              <input class="form-control{% if errors.get('address') %} is-invalid{% endif %}" type="text" id="address" name="address" value="{{ values.address | e }}" placeholder="e.g. 12 Oak Street">
+              {{ field_error('address') }}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-12">
+        <div class="card form-card">
+          <div class="card-header"><h2 class="h5 mb-0">2. Pricing Information</h2></div>
+          <div class="card-body">
+            <div class="row g-3">
+              <div class="col-md-6">
+                <label class="form-label" for="price">Monthly Rent <span class="text-danger">*</span></label>
+                <div class="input-group has-validation">
+                  <span class="input-group-text">$</span>
+                  <input class="form-control{% if errors.get('price') %} is-invalid{% endif %}" type="number" id="price" name="price" min="1" step="1" value="{{ values.price | e }}" placeholder="2000" required>
+                  {{ field_error('price') }}
+                </div>
+              </div>
+              <div class="col-md-6">
+                <label class="form-label" for="security_deposit">Security Deposit <span class="text-body-secondary">(optional)</span></label>
+                <div class="input-group has-validation">
+                  <span class="input-group-text">$</span>
+                  <input class="form-control{% if errors.get('security_deposit') %} is-invalid{% endif %}" type="number" id="security_deposit" name="security_deposit" min="0" step="1" value="{{ values.security_deposit | e }}" placeholder="500">
+                  {{ field_error('security_deposit') }}
+                </div>
+              </div>
+            </div>
+            <div class="mt-3">
+              <label class="form-label" for="utilities_included">Utilities Included</label>
+              <select class="form-select{% if errors.get('utilities_included') %} is-invalid{% endif %}" id="utilities_included" name="utilities_included">
+                <option value="no" {% if values.utilities_included == 'no' %}selected{% endif %}>No</option>
+                <option value="yes" {% if values.utilities_included == 'yes' %}selected{% endif %}>Yes</option>
+              </select>
+              {{ field_error('utilities_included') }}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-12">
+        <div class="card form-card">
+          <div class="card-header"><h2 class="h5 mb-0">3. Amenities</h2></div>
+          <div class="card-body">
+            <p class="form-text mb-3">Select everything the property offers.</p>
+            <div class="row g-2">
+              {% for value, label in amenity_options %}
+              <div class="col-sm-6 col-lg-4">
+                <div class="form-check">
+                  <input class="form-check-input" type="checkbox" id="amenity-{{ value }}" name="amenities" value="{{ value }}" {% if value in values.amenities %}checked{% endif %}>
+                  <label class="form-check-label" for="amenity-{{ value }}">{{ label }}</label>
+                </div>
+              </div>
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-12">
+        <div class="card form-card">
+          <div class="card-header"><h2 class="h5 mb-0">4. Contact Information</h2></div>
+          <div class="card-body">
+            <div class="row g-3">
+              <div class="col-md-6">
+                <label class="form-label" for="contact_phone">Contact Phone <span class="text-danger">*</span></label>
+                <input class="form-control{% if errors.get('contact_phone') %} is-invalid{% endif %}" type="tel" id="contact_phone" name="contact_phone" value="{{ values.contact_phone | e }}" placeholder="e.g. 555-0100" required>
+                {{ field_error('contact_phone') }}
+              </div>
+              <div class="col-md-6">
+                <label class="form-label" for="contact_email">Contact Email <span class="text-danger">*</span></label>
+                <input class="form-control{% if errors.get('contact_email') %} is-invalid{% endif %}" type="email" id="contact_email" name="contact_email" value="{{ values.contact_email | e }}" placeholder="landlord@example.com" required>
+                {{ field_error('contact_email') }}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-12">
+        <div class="card form-card">
+          <div class="card-header"><h2 class="h5 mb-0">5. Images</h2></div>
+          <div class="card-body">
+            <label class="form-label" for="photos">Upload Images <span class="text-body-secondary">(optional)</span></label>
+            <input class="form-control{% if errors.get('photos') %} is-invalid{% endif %}" type="file" id="photos" name="photos" multiple accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp">
+            {{ field_error('photos') }}
+            <p class="form-text mb-0">Select multiple JPG, JPEG, PNG, or WebP images. Maximum 5MB per image.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="d-flex flex-wrap align-items-center gap-3 mt-4">
+      <button class="btn btn-primary btn-lg" id="submit-listing" type="submit">Submit Listing</button>
+      <a class="btn btn-outline-secondary" href="{{ url_for('landlord_listings_view') }}">Cancel</a>
+      <div id="form-status" class="alert alert-info mb-0 d-none" role="status" aria-live="polite">Submitting your listing...</div>
+    </div>
+  </form>
+</section>
+{% endblock %}
+
+{% block subpage_scripts %}
+<script>
+(function () {
+  const form = document.getElementById('listing-form');
+  const submitButton = document.getElementById('submit-listing');
+  const statusBox = document.getElementById('form-status');
+  const maxImageBytes = 5 * 1024 * 1024;
+  const requiredFields = [
+    ['title', 'Title is required.'],
+    ['description', 'Description is required.'],
+    ['area', 'Area or location is required.'],
+    ['price', 'Monthly rent is required.'],
+    ['contact_phone', 'Contact phone is required.'],
+    ['contact_email', 'Contact email is required.']
+  ];
+
+  function setError(field, message) {
+    const input = form.elements[field];
+    if (!input) {
+      return;
+    }
+    input.classList.add('is-invalid');
+    input.setAttribute('aria-invalid', 'true');
+    let feedback = form.querySelector('[data-field-error="' + field + '"]');
+    if (!feedback) {
+      feedback = document.createElement('div');
+      feedback.className = 'invalid-feedback d-block';
+      feedback.setAttribute('data-field-error', field);
+      input.insertAdjacentElement('afterend', feedback);
+    }
+    feedback.textContent = message;
+  }
+
+  function clearErrors() {
+    form.querySelectorAll('.is-invalid').forEach(function (input) {
+      input.classList.remove('is-invalid');
+      input.removeAttribute('aria-invalid');
+    });
+    form.querySelectorAll('[data-field-error]').forEach(function (node) {
+      node.textContent = '';
+    });
+  }
+
+  form.addEventListener('submit', function (event) {
+    clearErrors();
+    let firstInvalid = null;
+
+    requiredFields.forEach(function (item) {
+      const input = form.elements[item[0]];
+      if (!input.value.trim()) {
+        setError(item[0], item[1]);
+        if (!firstInvalid) {
+          firstInvalid = input;
+        }
+      }
+    });
+
+    const price = form.elements['price'];
+    if (price.value.trim() && Number(price.value) <= 0) {
+      setError('price', 'Monthly rent must be positive.');
+      if (!firstInvalid) {
+        firstInvalid = price;
+      }
+    }
+
+    const email = form.elements['contact_email'];
+    if (email.value.trim() && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.value.trim())) {
+      setError('contact_email', 'Enter a valid email address.');
+      if (!firstInvalid) {
+        firstInvalid = email;
+      }
+    }
+
+    const photoInput = form.elements['photos'];
+    let uploadError = '';
+    Array.from(photoInput.files).forEach(function (file) {
+      if (uploadError) {
+        return;
+      }
+      if (!/\.(jpe?g|png|webp)$/i.test(file.name)) {
+        uploadError = 'Only JPG, JPEG, PNG, and WebP images are allowed.';
+      } else if (file.size > maxImageBytes) {
+        uploadError = file.name + ' is larger than 5MB.';
+      }
+    });
+    if (uploadError) {
+      setError('photos', uploadError);
+      if (!firstInvalid) {
+        firstInvalid = photoInput;
+      }
+    }
+
+    if (firstInvalid) {
+      event.preventDefault();
+      firstInvalid.focus();
+      return;
+    }
+
+    submitButton.disabled = true;
+    submitButton.innerHTML = '<span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Submitting...';
+    statusBox.classList.remove('d-none');
+  });
+})();
+</script>
+{% endblock %}

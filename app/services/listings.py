@@ -152,6 +152,11 @@ def submit_listing(
     amenities: Any = "",
     contact_phone: str,
     contact_email: str,
+    description: str = "",
+    property_type: str = "",
+    address: str = "",
+    security_deposit: int = 0,
+    utilities_included: str = "no",
     photos: str = "",
 ) -> dict[str, Any]:
     user = get_user(landlord_id)
@@ -181,8 +186,13 @@ def submit_listing(
         listing = Listing(
             landlord_id=landlord_id,
             title=title,
+            description=description,
             area=area,
+            property_type=property_type,
+            address=address,
             price=price,
+            security_deposit=security_deposit,
+            utilities_included=utilities_included,
             amenities=amenities,
             contact_phone=contact_phone,
             contact_email=contact_email,

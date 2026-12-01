@@ -22,7 +22,10 @@ class LoginBody(BaseModel):
 
 class ListingBody(BaseModel):
     title: str
+    description: str = ""
     area: str
+    property_type: str = ""
+    address: str = ""
     price: int
     amenities: str | list[str] = ""
     contact_phone: str
@@ -57,8 +60,13 @@ def submit(body: ListingBody, current_user: ApiUserDep) -> dict[str, Any]:
     result = listings.submit_listing(
         current_user.id,
         title=body.title,
+        description=body.description,
         area=body.area,
+        property_type=body.property_type,
+        address=body.address,
         price=body.price,
+        security_deposit=body.security_deposit,
+        utilities_included=body.utilities_included,
         amenities=body.amenities,
         contact_phone=body.contact_phone,
         contact_email=body.contact_email,
