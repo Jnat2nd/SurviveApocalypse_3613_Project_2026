@@ -10,7 +10,7 @@ from sqlmodel import Session, select
 from app.database import engine
 from app.models.listing import Listing
 from app.models.message import Message
-from app.services.housing_auth import get_user
+from app.services.housing_auth import get_user, is_eligible_student
 from app.services.lifecycle import (
     ACTIONS,
     apply_action,
@@ -368,6 +368,8 @@ def send_message(student_id: int, listing_id: int, body: str) -> dict[str, Any]:
     student = get_user(student_id)
     if not student or student["role"] != "student":
         return {"ok": False, "error": "students only"}
+    if not is_eligible_student(student):
+        return {"ok": False, "error": "eligible students only"}
     if not body.strip():
         return {"ok": False, "error": "body required"}
     with Session(engine) as session:
