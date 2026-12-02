@@ -1,0 +1,27 @@
+<script>
+  document.querySelectorAll('[data-listing-gallery]').forEach(function (gallery) {
+    const images = Array.from(gallery.querySelectorAll('.listing-gallery-image'));
+    if (images.length < 2) {
+      return;
+    }
+    let activeIndex = 0;
+    const counter = gallery.querySelector('[data-gallery-count]');
+
+    function showImage(index) {
+      activeIndex = (index + images.length) % images.length;
+      images.forEach(function (image, imageIndex) {
+        const active = imageIndex === activeIndex;
+        image.classList.toggle('d-none', !active);
+        image.setAttribute('aria-hidden', String(!active));
+      });
+      counter.textContent = (activeIndex + 1) + ' / ' + images.length;
+    }
+
+    gallery.querySelector('[data-gallery-prev]').addEventListener('click', function () {
+      showImage(activeIndex - 1);
+    });
+    gallery.querySelector('[data-gallery-next]').addEventListener('click', function () {
+      showImage(activeIndex + 1);
+    });
+  });
+</script>

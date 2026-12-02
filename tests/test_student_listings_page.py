@@ -1,7 +1,10 @@
 import pytest
 from fastapi.testclient import TestClient
+from sqlmodel import Session, select
 
 from app.main import app
+from app.models.listing import Listing
+from app.routers import user_home
 from app.seed import seed
 
 
@@ -62,6 +65,115 @@ def test_listings_page_renders_listing_fields():
     assert "Pending Unit" not in response.text
 
 
+def test_listing_card_links_to_student_listing_details():
+    client = _signed_in_client()
+
+    response = client.get("/app/listings")
+
+    assert response.status_code == 200
+    assert "/app/listings/" in response.text
+    assert "View Details" in response.text
+
+
+def test_student_listing_detail_shows_full_listing_and_gallery(client, engine):
+    with Session(engine) as session:
+        listing = session.exec(
+            select(Listing).where(Listing.title == "Verified Active Flat")
+        ).one()
+        listing.description = "A bright home near campus."
+        listing.property_type = "apartment"
+        listing.address = "7 College Road"
+        session.add(listing)
+        session.commit()
+        listing_id = listing.id
+
+    login_response = client.post(
+        "/login",
+        data={"username": "student", "password": "stud-dev"},
+        follow_redirects=False,
+    )
+    assert login_response.status_code == 303
+
+    response = client.get(f"/app/listings/{listing_id}")
+
+    assert response.status_code == 200
+    assert "Verified Active Flat" in response.text
+    assert "St. Augustine" in response.text
+    assert "TT$ 3,500 / month" in response.text
+    assert "A bright home near campus." in response.text
+    assert "Apartment" in response.text
+    assert "7 College Road" in response.text
+    assert "WiFi" in response.text
+    assert "Parking" in response.text
+    assert "landlord@example.com" in response.text
+    assert "555-0100" in response.text
+    assert "listing-gallery--large" in response.text
+    assert "No photos available for Verified Active Flat" in response.text
+
+
+def test_student_cannot_open_non_active_listing_details(client, engine):
+    with Session(engine) as session:
+        listing = session.exec(
+            select(Listing).where(Listing.title == "Pending Unit")
+        ).one()
+        listing_id = listing.id
+    client.post(
+        "/login",
+        data={"username": "student", "password": "stud-dev"},
+        follow_redirects=False,
+    )
+
+    response = client.get(f"/app/listings/{listing_id}")
+
+    assert response.status_code == 404
+
+
+def test_listing_cards_show_photo_carousel_or_house_fallback(tmp_path, monkeypatch):
+    client = _signed_in_client()
+    (tmp_path / "front.jpg").write_bytes(b"front-image")
+    (tmp_path / "back.png").write_bytes(b"back-image")
+    monkeypatch.setattr(user_home, "LISTING_IMAGE_DIR", tmp_path)
+    monkeypatch.setattr(
+        user_home.listing_service,
+        "browse_for_students",
+        lambda *_args, **_kwargs: {
+            "ok": True,
+            "listings": [
+                {
+                    "id": 901,
+                    "title": "Photo Property",
+                    "area": "st_augustine",
+                    "price": 1800,
+                    "amenities": "wifi",
+                    "photos": "front.jpg,back.png",
+                    "contact_email": "owner@example.com",
+                    "contact_phone": "555-0100",
+                },
+                {
+                    "id": 902,
+                    "title": "No Photo Property",
+                    "area": "mount_hope",
+                    "price": 1500,
+                    "amenities": "",
+                    "photos": "missing.jpg",
+                    "contact_email": "another-owner@example.com",
+                    "contact_phone": "555-0101",
+                },
+            ],
+        },
+    )
+
+    response = client.get("/app/listings")
+
+    assert response.status_code == 200
+    assert response.text.count('data-listing-gallery aria-label="Photo Property photos"') == 1
+    assert 'src="http://testserver/static/img/front.jpg"' in response.text
+    assert 'src="http://testserver/static/img/back.png"' in response.text
+    assert "Next photo of Photo Property" in response.text
+    assert 'role="img" aria-label="No photos available for No Photo Property"' in response.text
+    assert "<svg viewBox=\"0 0 96 80\"" in response.text
+
+
 def test_ineligible_student_cannot_view_listing_details(monkeypatch):
     client = _signed_in_client()
     monkeypatch.setattr(
@@ -86,6 +198,12 @@ def test_listings_page_renders_filter_form():
     response = client.get("/app/listings")
 
     assert response.status_code == 200
+    assert 'data-bs-toggle="modal"' in response.text
+    assert 'data-bs-target="#listingFiltersModal"' in response.text
+    assert 'id="listingFiltersModal"' in response.text
+    assert 'modal-dialog-scrollable' in response.text
+    assert 'id="listingFiltersModalLabel">Filters</h2>' in response.text
+    assert 'document.body.appendChild(listingFiltersModal)' in response.text
     assert 'name="area"' in response.text
     assert 'value="st_augustine"' in response.text
     assert 'value="mount_hope"' in response.text
@@ -101,6 +219,40 @@ def test_listings_page_renders_filter_form():
     assert "Price ascending" in response.text
     assert 'value="price_desc"' in response.text
     assert "Price descending" in response.text
+    assert 'value="security_cameras"' in response.text
+    assert "Security Cameras" in response.text
+    assert 'value="water"' in response.text
+    assert 'value="stove"' in response.text
+    assert 'value="electricity"' in response.text
+    assert 'value="shared_bathroom"' in response.text
+    assert 'value="shared_bedroom"' in response.text
+
+
+def test_listings_page_search_matches_listing_text_case_insensitively():
+    client = _signed_in_client()
+
+    response = client.get("/app/listings", params={"q": "verified ACTIVE"})
+
+    assert response.status_code == 200
+    assert 'id="listing-search"' in response.text
+    assert 'value="verified ACTIVE"' in response.text
+    assert "Verified Active Flat" in response.text
+    assert "Campus View Room" not in response.text
+    assert "Showing 1 listing" in response.text
+
+
+def test_listing_search_preserves_other_filters_in_modal():
+    client = _signed_in_client()
+
+    response = client.get(
+        "/app/listings",
+        params={"q": "Campus", "area": "st_augustine", "max_price": "2000"},
+    )
+
+    assert response.status_code == 200
+    assert "Campus View Room" in response.text
+    assert "Verified Active Flat" not in response.text
+    assert '<input type="hidden" name="q" value="Campus">' in response.text
 
 
 def test_listings_page_ignores_empty_filter_values():

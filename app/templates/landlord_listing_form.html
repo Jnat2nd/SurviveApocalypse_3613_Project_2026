@@ -11,7 +11,7 @@
 <section class="listing-form-page">
   <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
     <div>
-      <h1>Create a listing</h1>
+      <h1>{% if listing %}Edit listing{% else %}Create a listing{% endif %}</h1>
       <p class="text-body-secondary mb-0">Add the details students need to decide whether a property fits them. Required fields are marked with an asterisk.</p>
     </div>
     <a class="btn btn-outline-secondary" href="{{ url_for('landlord_listings_view') }}">Back to my listings</a>
@@ -21,7 +21,7 @@
   <div class="alert alert-danger" role="alert">{{ submit_error | e }}</div>
   {% endif %}
 
-  <form id="listing-form" method="post" action="{{ url_for('landlord_listing_new_action') }}" enctype="multipart/form-data" novalidate>
+  <form id="listing-form" method="post" action="{{ url_for('landlord_listing_edit_action', listing_id=listing.id) if listing else url_for('landlord_listing_new_action') }}" enctype="multipart/form-data" novalidate>
     <div class="row g-4">
       <div class="col-12">
         <div class="card form-card">
@@ -87,14 +87,6 @@
                 </div>
               </div>
             </div>
-            <div class="mt-3">
-              <label class="form-label" for="utilities_included">Utilities Included</label>
-              <select class="form-select{% if errors.get('utilities_included') %} is-invalid{% endif %}" id="utilities_included" name="utilities_included">
-                <option value="no" {% if values.utilities_included == 'no' %}selected{% endif %}>No</option>
-                <option value="yes" {% if values.utilities_included == 'yes' %}selected{% endif %}>Yes</option>
-              </select>
-              {{ field_error('utilities_included') }}
-            </div>
           </div>
         </div>
       </div>
@@ -104,15 +96,26 @@
           <div class="card-header"><h2 class="h5 mb-0">3. Amenities</h2></div>
           <div class="card-body">
             <p class="form-text mb-3">Select everything the property offers.</p>
-            <div class="row g-2">
-              {% for value, label in amenity_options %}
-              <div class="col-sm-6 col-lg-4">
-                <div class="form-check">
-                  <input class="form-check-input" type="checkbox" id="amenity-{{ value }}" name="amenities" value="{{ value }}" {% if value in values.amenities %}checked{% endif %}>
-                  <label class="form-check-label" for="amenity-{{ value }}">{{ label }}</label>
+            <div id="amenity-pagination" data-page-size="9">
+              {% for page in amenity_pages %}
+              <div class="amenity-page{% if not loop.first %} d-none{% endif %}" data-amenity-page="{{ loop.index }}">
+                <div class="row g-2 amenity-grid">
+                  {% for value, label in page %}
+                  <div class="col-4">
+                    <div class="form-check amenity-option">
+                      <input class="form-check-input" type="checkbox" id="amenity-{{ value }}" name="amenities" value="{{ value }}" {% if value in values.amenities %}checked{% endif %}>
+                      <label class="form-check-label" for="amenity-{{ value }}">{{ label }}</label>
+                    </div>
+                  </div>
+                  {% endfor %}
                 </div>
               </div>
               {% endfor %}
+              <nav class="d-flex align-items-center justify-content-between mt-3" aria-label="Amenities pages">
+                <button class="btn btn-outline-secondary btn-sm" type="button" id="amenity-prev">Previous</button>
+                <span class="text-body-secondary small" id="amenity-page-status" aria-live="polite">Page 1 of {{ amenity_pages | length }}</span>
+                <button class="btn btn-outline-secondary btn-sm" type="button" id="amenity-next">Next</button>
+              </nav>
             </div>
           </div>
         </div>
@@ -142,17 +145,48 @@
         <div class="card form-card">
           <div class="card-header"><h2 class="h5 mb-0">5. Images</h2></div>
           <div class="card-body">
-            <label class="form-label" for="photos">Upload Images <span class="text-body-secondary">(optional)</span></label>
-            <input class="form-control{% if errors.get('photos') %} is-invalid{% endif %}" type="file" id="photos" name="photos" multiple accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp">
+            <div class="image-upload-dropzone mb-3" id="photos-dropzone" role="button" tabindex="0" aria-label="Choose or drop property images">
+              <span class="image-upload-plus" aria-hidden="true">+</span>
+              <span class="text-body-secondary">Add photos of your property</span>
+              <button class="btn btn-outline-primary" type="button" id="choose-photos">Upload image</button>
+              <input class="visually-hidden" type="file" id="photos" name="photos" multiple accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" aria-label="Property images">
+            </div>
             {{ field_error('photos') }}
-            <p class="form-text mb-0">Select multiple JPG, JPEG, PNG, or WebP images. Maximum 5MB per image.</p>
+            <p class="form-text mb-3">Select multiple JPG, JPEG, PNG, or WebP images. Maximum 5MB per image.</p>
+            <div id="photo-carousel" class="photo-carousel" aria-label="Uploaded property images">
+              <button class="btn btn-outline-secondary photo-carousel-nav" type="button" id="photo-prev" aria-label="Previous image" disabled>Prev</button>
+              <div class="photo-preview-content">
+                <div class="photo-preview-frame">
+                  <img id="photo-preview" class="d-none" alt="">
+                  <div id="photo-empty" class="photo-preview-empty" aria-hidden="true">
+                    <svg viewBox="0 0 64 48" focusable="false">
+                      <rect x="2" y="2" width="60" height="44" rx="2"></rect>
+                      <circle cx="18" cy="15" r="5"></circle>
+                      <path d="M5 42 23 24l12 10 12-15 12 23z"></path>
+                    </svg>
+                  </div>
+                </div>
+                <p id="photo-filename" class="photo-filename mb-1">No images uploaded yet</p>
+                <p id="photo-count" class="small text-body-secondary mb-0" aria-live="polite">0 images</p>
+                <button class="btn btn-sm btn-outline-danger mt-2 d-none" type="button" id="remove-photo">Remove image</button>
+              </div>
+              <button class="btn btn-outline-secondary photo-carousel-nav" type="button" id="photo-next" aria-label="Next image" disabled>Next</button>
+            </div>
+            <div id="existing-photo-data" class="d-none" aria-hidden="true">
+              {% for name in removed_photos %}
+              <input type="hidden" name="remove_photos" value="{{ name | e }}">
+              {% endfor %}
+              {% for photo in existing_photos %}
+              <span data-photo-url="{{ photo.url | e }}" data-photo-name="{{ photo.name | e }}"></span>
+              {% endfor %}
+            </div>
           </div>
         </div>
       </div>
     </div>
 
     <div class="d-flex flex-wrap align-items-center gap-3 mt-4">
-      <button class="btn btn-primary btn-lg" id="submit-listing" type="submit">Submit Listing</button>
+      <button class="btn btn-primary btn-lg" id="submit-listing" type="submit">{% if listing %}Save Changes{% else %}Submit Listing{% endif %}</button>
       <a class="btn btn-outline-secondary" href="{{ url_for('landlord_listings_view') }}">Cancel</a>
       <div id="form-status" class="alert alert-info mb-0 d-none" role="status" aria-live="polite">Submitting your listing...</div>
     </div>
@@ -167,6 +201,175 @@
   const submitButton = document.getElementById('submit-listing');
   const statusBox = document.getElementById('form-status');
   const maxImageBytes = 5 * 1024 * 1024;
+  const photoInput = form.elements['photos'];
+  const photoDropzone = document.getElementById('photos-dropzone');
+  const photoPreview = document.getElementById('photo-preview');
+  const photoEmpty = document.getElementById('photo-empty');
+  const photoFilename = document.getElementById('photo-filename');
+  const photoCount = document.getElementById('photo-count');
+  const photoPrev = document.getElementById('photo-prev');
+  const photoNext = document.getElementById('photo-next');
+  const removePhotoButton = document.getElementById('remove-photo');
+  const photoDataContainer = document.getElementById('existing-photo-data');
+  const selectedFiles = [];
+  const photoItems = Array.from(document.querySelectorAll('#existing-photo-data [data-photo-url]')).map(function (item) {
+    return {
+      name: item.dataset.photoName,
+      url: item.dataset.photoUrl,
+      temporary: false,
+      existing: true,
+      file: null
+    };
+  });
+  let photoIndex = 0;
+  const amenityPages = Array.from(document.querySelectorAll('[data-amenity-page]'));
+  const amenityPrev = document.getElementById('amenity-prev');
+  const amenityNext = document.getElementById('amenity-next');
+  const amenityPageStatus = document.getElementById('amenity-page-status');
+  let amenityPageIndex = 0;
+
+  function renderPhoto() {
+    const current = photoItems[photoIndex];
+    if (!current) {
+      photoPreview.removeAttribute('src');
+      photoPreview.classList.add('d-none');
+      photoEmpty.classList.remove('d-none');
+      photoFilename.textContent = 'No images uploaded yet';
+      photoCount.textContent = '0 images';
+      removePhotoButton.classList.add('d-none');
+    } else {
+      photoPreview.src = current.url;
+      photoPreview.alt = current.name;
+      photoPreview.classList.remove('d-none');
+      photoEmpty.classList.add('d-none');
+      photoFilename.textContent = current.name;
+      photoCount.textContent = 'Image ' + (photoIndex + 1) + ' of ' + photoItems.length;
+      removePhotoButton.classList.remove('d-none');
+    }
+    photoPrev.disabled = photoIndex <= 0;
+    photoNext.disabled = photoIndex >= photoItems.length - 1;
+  }
+
+  function syncFileInput() {
+    const transfer = new DataTransfer();
+    selectedFiles.forEach(function (file) {
+      transfer.items.add(file);
+    });
+    photoInput.files = transfer.files;
+  }
+
+  function addFiles(files) {
+    const newFiles = Array.from(files);
+    if (!newFiles.length) {
+      return;
+    }
+    newFiles.forEach(function (file) {
+      selectedFiles.push(file);
+      photoItems.push({
+        name: file.name,
+        url: URL.createObjectURL(file),
+        temporary: true,
+        existing: false,
+        file: file
+      });
+    });
+    syncFileInput();
+    photoIndex = photoItems.length - newFiles.length;
+    renderPhoto();
+  }
+
+  function removeCurrentPhoto() {
+    const current = photoItems[photoIndex];
+    if (!current) {
+      return;
+    }
+    if (current.existing) {
+      const removal = document.createElement('input');
+      removal.type = 'hidden';
+      removal.name = 'remove_photos';
+      removal.value = current.name;
+      photoDataContainer.appendChild(removal);
+    } else {
+      const fileIndex = selectedFiles.indexOf(current.file);
+      if (fileIndex !== -1) {
+        selectedFiles.splice(fileIndex, 1);
+        syncFileInput();
+      }
+      URL.revokeObjectURL(current.url);
+    }
+    photoItems.splice(photoIndex, 1);
+    photoIndex = Math.min(photoIndex, photoItems.length - 1);
+    if (photoIndex < 0) {
+      photoIndex = 0;
+    }
+    renderPhoto();
+  }
+
+  document.getElementById('choose-photos').addEventListener('click', function () {
+    photoInput.click();
+  });
+  photoDropzone.addEventListener('click', function (event) {
+    if (!event.target.closest('button, input')) {
+      photoInput.click();
+    }
+  });
+  photoDropzone.addEventListener('keydown', function (event) {
+    if (event.target === photoDropzone && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault();
+      photoInput.click();
+    }
+  });
+  photoInput.addEventListener('change', function () {
+    addFiles(photoInput.files);
+  });
+  removePhotoButton.addEventListener('click', removeCurrentPhoto);
+  photoPrev.addEventListener('click', function () {
+    photoIndex -= 1;
+    renderPhoto();
+  });
+  photoNext.addEventListener('click', function () {
+    photoIndex += 1;
+    renderPhoto();
+  });
+  ['dragenter', 'dragover'].forEach(function (eventName) {
+    photoDropzone.addEventListener(eventName, function (event) {
+      event.preventDefault();
+      photoDropzone.classList.add('is-dragging');
+    });
+  });
+  ['dragleave', 'drop'].forEach(function (eventName) {
+    photoDropzone.addEventListener(eventName, function (event) {
+      event.preventDefault();
+      photoDropzone.classList.remove('is-dragging');
+    });
+  });
+  photoDropzone.addEventListener('drop', function (event) {
+    addFiles(event.dataTransfer.files);
+  });
+  renderPhoto();
+
+  function showAmenityPage(index) {
+    amenityPageIndex = Math.max(0, Math.min(index, amenityPages.length - 1));
+    amenityPages.forEach(function (page, pageIndex) {
+      page.classList.toggle('d-none', pageIndex !== amenityPageIndex);
+    });
+    amenityPageStatus.textContent = 'Page ' + (amenityPageIndex + 1) + ' of ' + amenityPages.length;
+    amenityPrev.disabled = amenityPageIndex === 0;
+    amenityNext.disabled = amenityPageIndex === amenityPages.length - 1;
+  }
+
+  if (amenityPages.length) {
+    amenityPrev.addEventListener('click', function () {
+      showAmenityPage(amenityPageIndex - 1);
+    });
+    amenityNext.addEventListener('click', function () {
+      showAmenityPage(amenityPageIndex + 1);
+    });
+    const firstChecked = document.querySelector('[data-amenity-page] input[name="amenities"]:checked');
+    const checkedPage = firstChecked ? firstChecked.closest('[data-amenity-page]') : null;
+    showAmenityPage(checkedPage ? Number(checkedPage.dataset.amenityPage) - 1 : 0);
+  }
+
   const requiredFields = [
     ['title', 'Title is required.'],
     ['description', 'Description is required.'],
@@ -233,7 +436,6 @@
       }
     }
 
-    const photoInput = form.elements['photos'];
     let uploadError = '';
     Array.from(photoInput.files).forEach(function (file) {
       if (uploadError) {

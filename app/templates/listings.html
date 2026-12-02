@@ -1,5 +1,6 @@
 {% extends "authenticated-base.html" %}
 {% block title %}Student listings · NestLink{% endblock %}
+{% from "_listing_gallery.html" import listing_gallery %}
 {% block subpage_content %}
 <section class="listings-page">
   <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
@@ -10,58 +11,85 @@
     <a class="btn btn-outline-secondary" href="{{ url_for('user_home_view') }}">Back to home</a>
   </div>
 
-  <section class="card border-0 shadow-sm mb-4 listings-filter-panel">
-    <div class="card-body p-4">
-      <div class="mb-3">
-        <p class="text-uppercase small fw-semibold text-body-secondary mb-1">Find your next place</p>
-        <h2 class="h5 mb-0">Filter listings</h2>
-      </div>
-      <form class="row g-3 align-items-end" method="get" action="{{ url_for('student_listings_view') }}">
-        <div class="col-sm-6 col-lg-4">
-          <label class="form-label fw-semibold" for="area">Area</label>
-          <select class="form-select" id="area" name="area">
-            <option value="" {% if not filters.area %}selected{% endif %}>Any area</option>
-            {% for option in allowed_areas %}
-            <option value="{{ option.value | e }}" {% if filters.area == option.value %}selected{% endif %}>{{ option.label | e }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div class="col-sm-6 col-lg-4">
-          <label class="form-label fw-semibold" for="max_price">Maximum price</label>
-          <div class="input-group">
-            <span class="input-group-text">TT$</span>
-            <input class="form-control" id="max_price" name="max_price" type="number" min="0" step="1" value="{{ filters.max_price | e }}" placeholder="Any">
+  <div class="d-flex flex-wrap align-items-center gap-3 mb-4">
+    <form class="input-group flex-grow-1" method="get" action="{{ url_for('student_listings_view') }}" role="search">
+      <label class="visually-hidden" for="listing-search">Search listings</label>
+      <input class="form-control" id="listing-search" type="search" name="q" value="{{ filters.q | e }}" placeholder="Search by title, location, or details">
+      {% if filters.area %}<input type="hidden" name="area" value="{{ filters.area | e }}">{% endif %}
+      {% if filters.min_price %}<input type="hidden" name="min_price" value="{{ filters.min_price | e }}">{% endif %}
+      {% if filters.max_price %}<input type="hidden" name="max_price" value="{{ filters.max_price | e }}">{% endif %}
+      {% if filters.sort %}<input type="hidden" name="sort" value="{{ filters.sort | e }}">{% endif %}
+      {% for value in filters.amenities %}
+      <input type="hidden" name="amenity" value="{{ value | e }}">
+      {% endfor %}
+      <button class="btn btn-primary" type="submit">Search</button>
+    </form>
+    <button class="btn btn-primary" type="button" data-bs-toggle="modal" data-bs-target="#listingFiltersModal">
+      Filters
+    </button>
+  </div>
+
+  <div class="modal fade" id="listingFiltersModal" tabindex="-1" aria-labelledby="listingFiltersModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg">
+      <form class="modal-content" method="get" action="{{ url_for('student_listings_view') }}">
+        {% if filters.q %}<input type="hidden" name="q" value="{{ filters.q | e }}">{% endif %}
+        <div class="modal-header">
+          <div>
+            <p class="text-uppercase small fw-semibold text-body-secondary mb-1">Find your next place</p>
+            <h2 class="modal-title fs-5" id="listingFiltersModalLabel">Filters</h2>
           </div>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
         </div>
-        <div class="col-sm-6 col-lg-4">
-          <label class="form-label fw-semibold" for="sort">Sort by</label>
-          <select class="form-select" id="sort" name="sort">
-            <option value="" {% if not filters.sort %}selected{% endif %}>Default order</option>
-            {% for option in sort_options %}
-            <option value="{{ option.value | e }}" {% if filters.sort == option.value %}selected{% endif %}>{{ option.label | e }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div class="col-12">
-          <p class="form-label fw-semibold mb-2">Amenities</p>
-          <div class="row g-2">
-            {% for option in amenity_options %}
-            <div class="col-sm-6 col-md-4 col-lg-3">
-              <div class="form-check">
-                <input class="form-check-input" id="amenity-{{ option.value }}" name="amenity" type="checkbox" value="{{ option.value | e }}" {% if option.value in filters.amenities %}checked{% endif %}>
-                <label class="form-check-label" for="amenity-{{ option.value }}">{{ option.label | e }}</label>
+        <div class="modal-body">
+          <div class="row g-3">
+            <div class="col-sm-6">
+              <label class="form-label fw-semibold" for="area">Area</label>
+              <select class="form-select" id="area" name="area">
+                <option value="" {% if not filters.area %}selected{% endif %}>Any area</option>
+                {% for option in allowed_areas %}
+                <option value="{{ option.value | e }}" {% if filters.area == option.value %}selected{% endif %}>{{ option.label | e }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-sm-6">
+              <label class="form-label fw-semibold" for="max_price">Maximum price</label>
+              <div class="input-group">
+                <span class="input-group-text">TT$</span>
+                <input class="form-control" id="max_price" name="max_price" type="number" min="0" step="1" value="{{ filters.max_price | e }}" placeholder="Any">
               </div>
             </div>
-            {% endfor %}
+            <div class="col-sm-6">
+              <label class="form-label fw-semibold" for="sort">Sort by</label>
+              <select class="form-select" id="sort" name="sort">
+                <option value="" {% if not filters.sort %}selected{% endif %}>Default order</option>
+                {% for option in sort_options %}
+                <option value="{{ option.value | e }}" {% if filters.sort == option.value %}selected{% endif %}>{{ option.label | e }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-12">
+              <p class="form-label fw-semibold mb-2">Amenities</p>
+              <div class="row g-2">
+                {% for option in amenity_options %}
+                <div class="col-sm-6 col-md-4 col-lg-3">
+                  <div class="form-check">
+                    <input class="form-check-input" id="amenity-{{ option.value }}" name="amenity" type="checkbox" value="{{ option.value | e }}" {% if option.value in filters.amenities %}checked{% endif %}>
+                    <label class="form-check-label" for="amenity-{{ option.value }}">{{ option.label | e }}</label>
+                  </div>
+                </div>
+                {% endfor %}
+              </div>
+            </div>
           </div>
         </div>
-        <div class="col-12 d-flex flex-wrap gap-2 pt-1">
+        <div class="modal-footer">
+          <a class="btn btn-outline-secondary me-auto" href="{{ url_for('student_listings_view') }}">Clear filters</a>
+          <button class="btn btn-outline-secondary" type="button" data-bs-dismiss="modal">Cancel</button>
           <button class="btn btn-primary" type="submit">Apply filters</button>
-          <a class="btn btn-outline-secondary" href="{{ url_for('student_listings_view') }}">Clear filters</a>
         </div>
       </form>
     </div>
-  </section>
+  </div>
 
   {% if error %}
   <div class="alert alert-danger" role="alert">{{ error | e }}</div>
@@ -73,6 +101,7 @@
     {% for listing in listings %}
     <div class="col-md-6">
       <article class="card h-100 border-0 shadow-sm listing-card">
+        {{ listing_gallery(listing) }}
         <div class="card-body p-4 d-flex flex-column">
           <div class="mb-3">
             <p class="text-uppercase small fw-semibold text-body-secondary mb-1">{{ listing.area_display | e }}</p>
@@ -80,7 +109,7 @@
           </div>
           <p class="listing-price mb-3">{{ listing.price_display | e }}</p>
           <div class="mb-4">
-            <p class="text-uppercase small fw-semibold text-body-secondary mb-2">Amenities</p>
+            <p class="text-uppercase small fw-semibold text-body-secondary mb-2">Utilities & Amenities</p>
             <div class="d-flex flex-wrap gap-2">
               {% for amenity in listing.amenity_labels %}
               <span class="badge rounded-pill text-bg-light border text-dark fw-medium px-3 py-2 amenity-chip">{{ amenity | e }}</span>
@@ -93,13 +122,14 @@
           <div class="mt-auto pt-3 border-top">
             <p class="text-uppercase small fw-semibold text-body-secondary mb-2">Contact landlord</p>
             <div class="d-flex flex-column gap-2">
-              <a class="text-decoration-none contact-link" href="tel:{{ listing.contact_phone | e }}">
-                <span class="text-body-secondary">Phone:</span> {{ listing.contact_phone | e }}
-              </a>
               <a class="text-decoration-none contact-link" href="mailto:{{ listing.contact_email | e }}">
                 <span class="text-body-secondary">Email:</span> {{ listing.contact_email | e }}
               </a>
+              <a class="text-decoration-none contact-link" href="tel:{{ listing.contact_phone | e }}">
+                <span class="text-body-secondary">Phone:</span> {{ listing.contact_phone | e }}
+              </a>
             </div>
+            <a class="btn btn-outline-primary mt-3" href="{{ url_for('student_listing_detail_view', listing_id=listing.id) }}">View Details</a>
           </div>
         </div>
       </article>
@@ -115,4 +145,14 @@
   </div>
   {% endif %}
 </section>
+{% endblock %}
+
+{% block subpage_scripts %}
+<script>
+  const listingFiltersModal = document.getElementById('listingFiltersModal');
+  if (listingFiltersModal) {
+    document.body.appendChild(listingFiltersModal);
+  }
+</script>
+{% include "_listing_gallery_scripts.html" %}
 {% endblock %}
