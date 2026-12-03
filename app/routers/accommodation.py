@@ -27,7 +27,12 @@ class ListingBody(BaseModel):
     property_type: str = ""
     address: str = ""
     price: int
+
+    security_deposit: int = 0
+    utilities_included: str = "no"
+
     amenities: str | list[str] = ""
+
     contact_phone: str
     contact_email: str
     photos: str = ""

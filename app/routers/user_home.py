@@ -1,16 +1,18 @@
+from urllib.parse import urlencode
+
 from fastapi import Query, Request, status
 from fastapi.responses import HTMLResponse
 
 from app.dependencies.auth import AuthDep
 from app.dependencies.session import SessionDep
 from app.services import listings as listing_service
+from app.utilities.pagination import Pagination
 
 from . import router, templates
-AREA_OPTIONS = [
-    {"value": "st_augustine", "label": "St. Augustine"},
-    {"value": "mount_hope", "label": "Mount Hope"},
-]
-AREA_LABELS = {option["value"]: option["label"] for option in AREA_OPTIONS}
+
+LISTINGS_PAGE_SIZE = 10
+AREA_OPTIONS = listing_service.AREA_OPTIONS
+AREA_LABELS = listing_service.AREA_LABELS
 AMENITY_OPTIONS = [
     {"value": value, "label": label}
     for value, label in listing_service.AMENITY_LABELS.items()
@@ -45,6 +47,21 @@ SORT_OPTIONS = [
 ]
 
 
+def _listings_page_url(page: int, filters: dict) -> str:
+    params: list[tuple[str, str]] = [("page", str(page))]
+    if filters.get("area"):
+        params.append(("area", str(filters["area"])))
+    if filters.get("min_price") not in (None, ""):
+        params.append(("min_price", str(filters["min_price"])))
+    if filters.get("max_price") not in (None, ""):
+        params.append(("max_price", str(filters["max_price"])))
+    for amenity in filters.get("amenities") or []:
+        params.append(("amenity", str(amenity)))
+    if filters.get("sort"):
+        params.append(("sort", str(filters["sort"])))
+    return "?" + urlencode(params)
+
+
 @router.get("/app", response_class=HTMLResponse)
 async def user_home_view(
     request: Request,
@@ -69,6 +86,7 @@ async def student_listings_view(
     max_price: str | None = None,
     amenity: list[str] | None = Query(default=None),
     sort: str | None = None,
+    page: int = Query(default=1, ge=1),
 ):
     result = listing_service.browse_for_students(
         user.id,
@@ -92,6 +110,18 @@ async def student_listings_view(
         response_status = status.HTTP_422_UNPROCESSABLE_ENTITY
     else:
         response_status = status.HTTP_403_FORBIDDEN
+
+    all_listings = result.get("listings", [])
+    total_count = len(all_listings)
+    pagination = None
+    page_listings = all_listings
+    if result.get("ok"):
+        total_pages = Pagination(total_count, 1, LISTINGS_PAGE_SIZE).total_pages
+        current_page = min(page, total_pages)
+        pagination = Pagination(total_count, current_page, LISTINGS_PAGE_SIZE)
+        start = (current_page - 1) * LISTINGS_PAGE_SIZE
+        page_listings = all_listings[start : start + LISTINGS_PAGE_SIZE]
+
     listings = [
         {
             **listing,
@@ -99,7 +129,7 @@ async def student_listings_view(
             "price_display": _format_price(listing.get("price")),
             "amenity_labels": _format_amenities(listing.get("amenities")),
         }
-        for listing in result.get("listings", [])
+        for listing in page_listings
     ]
     return templates.TemplateResponse(
         request=request,
@@ -113,6 +143,8 @@ async def student_listings_view(
             "sort_options": SORT_OPTIONS,
             "amenity_options": AMENITY_OPTIONS,
             "result_count": len(listings),
+            "pagination": pagination,
+            "page_url": lambda num: _listings_page_url(num, filters),
         },
         status_code=response_status,
     )
@@ -122,6 +154,8 @@ async def student_listings_view(
 async def landlord_listings_view(
     request: Request,
     user: AuthDep,
+    status: str | None = None,
+    area: str | None = None,
 ):
     if user.role != "landlord":
         return templates.TemplateResponse(
@@ -137,7 +171,7 @@ async def landlord_listings_view(
 
     rows = [
         item
-        for item in listing_service.list_all()
+        for item in listing_service.list_all(status=status, area=area)
         if item.get("landlord_id") == user.id
     ]
     return templates.TemplateResponse(
@@ -147,5 +181,11 @@ async def landlord_listings_view(
             "user": user,
             "listings": rows,
             "error": None,
+            "filters": {
+                "status": status or "",
+                "area": area or "",
+            },
+            "status_options": listing_service.STATUS_OPTIONS,
+            "allowed_areas": AREA_OPTIONS,
         },
     )

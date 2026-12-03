@@ -21,6 +21,21 @@ from app.services.lifecycle import (
 )
 
 ALLOWED_AREAS = {"st_augustine", "mount_hope"}
+AREA_LABELS = {
+    "st_augustine": "St. Augustine",
+    "mount_hope": "Mount Hope",
+}
+AREA_OPTIONS = [
+    {"value": value, "label": label} for value, label in AREA_LABELS.items()
+]
+STATUS_OPTIONS = [
+    {"value": "", "label": "All"},
+    {"value": "pending", "label": "Pending"},
+    {"value": "approved", "label": "Approved"},
+    {"value": "rejected", "label": "Rejected"},
+    {"value": "active", "label": "Active"},
+    {"value": "inactive", "label": "Inactive"},
+]
 SORT_OPTIONS = {"price_asc", "price_desc"}
 BROWSE_VALIDATION_CODES = {"invalid_price_range", "invalid_area", "invalid_sort"}
 AMENITY_LABELS = {
@@ -330,7 +345,11 @@ def browse_for_students(
     return {"ok": True, "listings": results}
 
 
-def list_all(*, status: str | None = None) -> list[dict[str, Any]]:
+def list_all(
+    *,
+    status: str | None = None,
+    area: str | None = None,
+) -> list[dict[str, Any]]:
     with Session(engine) as session:
         stmt = select(Listing).order_by(Listing.id)
         normalized_status = normalize_status(status) if status else None
@@ -339,6 +358,9 @@ def list_all(*, status: str | None = None) -> list[dict[str, Any]]:
                 stmt = stmt.where(Listing.status.in_({"approved", "verified"}))
             else:
                 stmt = stmt.where(Listing.status == normalized_status)
+        normalized_area = _clean_optional_text(area)
+        if normalized_area:
+            stmt = stmt.where(Listing.area == normalized_area.lower())
         return [r.model_dump() for r in session.exec(stmt).all()]
 
 

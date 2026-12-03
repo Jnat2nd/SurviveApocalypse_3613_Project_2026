@@ -106,6 +106,23 @@
     </div>
     {% endfor %}
   </div>
+  {% if pagination %}
+  <nav class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-4" aria-label="Listings pagination">
+    <div class="d-flex gap-2">
+      {% if pagination.has_prev %}
+      <a class="btn btn-outline-secondary" href="{{ page_url(pagination.prev_num) | safe }}">Previous</a>
+      {% else %}
+      <span class="btn btn-outline-secondary disabled" aria-disabled="true">Previous</span>
+      {% endif %}
+      {% if pagination.has_next %}
+      <a class="btn btn-outline-secondary" href="{{ page_url(pagination.next_num) | safe }}">Next</a>
+      {% else %}
+      <span class="btn btn-outline-secondary disabled" aria-disabled="true">Next</span>
+      {% endif %}
+    </div>
+    <p class="text-body-secondary fw-medium mb-0">Page {{ pagination.page }} of {{ pagination.total_pages }}</p>
+  </nav>
+  {% endif %}
   {% else %}
   <div class="card border-0 bg-light-subtle listings-empty-state" role="status">
     <div class="card-body p-4 p-md-5 text-center">
