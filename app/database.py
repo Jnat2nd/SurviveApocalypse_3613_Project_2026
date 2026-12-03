@@ -43,6 +43,8 @@ _LISTING_COLUMN_DEFINITIONS = {
 
 _CONVERSATION_MESSAGE_COLUMN_DEFINITIONS = {
     "delivered_at": "VARCHAR",
+    "deleted_for_sender_at": "VARCHAR",
+    "deleted_for_everyone_at": "VARCHAR",
     "attachment_path": "VARCHAR",
     "attachment_name": "VARCHAR",
     "attachment_content_type": "VARCHAR",

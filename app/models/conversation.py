@@ -19,6 +19,8 @@ class ConversationMessage(SQLModel, table=True):
     created_at: str
     delivered_at: str | None = None
     read_at: str | None = None
+    deleted_for_sender_at: str | None = None
+    deleted_for_everyone_at: str | None = None
     attachment_path: str | None = None
     attachment_name: str | None = None
     attachment_content_type: str | None = None

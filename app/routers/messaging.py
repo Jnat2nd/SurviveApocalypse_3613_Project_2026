@@ -55,6 +55,48 @@ async def message_thread_view(
     )
 
 
+@router.get(
+    "/app/messages/{conversation_id}/updates",
+    response_class=HTMLResponse,
+    name="message_thread_updates",
+)
+async def message_thread_updates(
+    conversation_id: int,
+    request: Request,
+    user: AuthDep,
+):
+    conversation = messaging.get_conversation(user.id, conversation_id)
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="conversation not found")
+    return templates.TemplateResponse(
+        request=request,
+        name="_chat_history.html",
+        context={"user": user, "conversation": conversation},
+    )
+
+
+@router.post(
+    "/app/messages/{conversation_id}/messages/{message_id}/delete",
+    name="delete_message_action",
+)
+async def delete_message_action(
+    conversation_id: int,
+    message_id: int,
+    user: AuthDep,
+    scope: str = Form(...),
+):
+    result = messaging.delete_message(
+        user.id,
+        conversation_id,
+        message_id,
+        scope,
+    )
+    if not result.get("ok"):
+        status_code = 422 if result.get("code") == "invalid_scope" else 404
+        raise HTTPException(status_code=status_code, detail=result.get("error"))
+    return {"ok": True}
+
+
 @router.post(
     "/app/messages/{conversation_id}/delete",
     name="delete_conversation_action",
