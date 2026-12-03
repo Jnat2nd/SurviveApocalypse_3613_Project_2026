@@ -46,6 +46,14 @@ Chat messages support sent, delivered, and read receipts. A message is marked de
 
 Conversation deletion is participant-specific: it hides the conversation and its history only from the person who deleted it. If the other participant sends a later message, a new thread is created for that message. Listing conversations are only reopened for a student while the listing is still available for messaging.
 
+## Browser push notifications
+
+Signed-in users can manage notification categories and browser subscriptions from **Notifications**. Chat messages notify the other participant, listing submissions notify admins, listing review decisions notify landlords, and support requests notify admins. Support requests are available in the admin **Support requests** inbox.
+
+The app uses the Web Push protocol and requires HTTPS (localhost is allowed for development). Configure `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` in the deployment environment. `VAPID_PRIVATE_KEY` may be a PEM value or a path to a PEM file. The generated local private key is stored in the ignored `.vapid_private.pem`; never commit or share it. The public key may be shared with clients. Configure an independent key pair for each environment.
+
+The API exposes `/api/notifications/preferences`, `/api/notifications/subscriptions`, `/api/notifications/public-key`, and `/api/notifications` for user settings, browser registration, and notification history. Push delivery runs after the main response so push service latency does not block the originating operation.
+
 ## Student brief
 
 See [`ASSIGNMENT.md`](ASSIGNMENT.md) and [`docs/ACCEPTANCE.md`](docs/ACCEPTANCE.md).

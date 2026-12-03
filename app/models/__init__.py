@@ -6,6 +6,12 @@ Import every table model here so ``SQLModel.metadata.create_all`` sees them.
 from app.models.conversation import Conversation, ConversationMessage
 from app.models.listing import Listing
 from app.models.message import Message
+from app.models.notification import (
+    Notification,
+    NotificationPreference,
+    PushSubscription,
+    SupportRequest,
+)
 from app.models.user import User
 
 __all__ = [
@@ -13,5 +19,9 @@ __all__ = [
     "ConversationMessage",
     "Listing",
     "Message",
+    "Notification",
+    "NotificationPreference",
+    "PushSubscription",
+    "SupportRequest",
     "User",
 ]

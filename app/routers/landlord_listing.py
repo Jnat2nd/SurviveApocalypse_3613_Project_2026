@@ -3,7 +3,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from fastapi import HTTPException, Request, status
+from fastapi import BackgroundTasks, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.datastructures import FormData, UploadFile
 
@@ -13,6 +13,7 @@ from app.models.listing import Listing
 from app.models.user import User
 from app.routers import accommodation
 from app.services import listings as listing_service
+from app.services import notifications
 from app.utilities.flash import flash
 
 from . import router, templates
@@ -232,7 +233,11 @@ async def landlord_listing_new_view(request: Request, db: SessionDep):
     response_class=HTMLResponse,
     name="landlord_listing_new_action",
 )
-async def landlord_listing_new_action(request: Request, db: SessionDep):
+async def landlord_listing_new_action(
+    request: Request,
+    db: SessionDep,
+    background_tasks: BackgroundTasks,
+):
     user, redirect = await _landlord_or_redirect(request, db)
     if redirect is not None:
         return redirect
@@ -270,7 +275,7 @@ async def landlord_listing_new_action(request: Request, db: SessionDep):
     )
 
     try:
-        accommodation.submit(body, user)
+        result = accommodation.submit(body, user)
     except HTTPException as exc:
         for path in saved_images:
             path.unlink(missing_ok=True)
@@ -283,6 +288,9 @@ async def landlord_listing_new_action(request: Request, db: SessionDep):
             status_code=exc.status_code,
         )
 
+    listing_id = result.get("listing", {}).get("id")
+    if listing_id is not None:
+        background_tasks.add_task(notifications.notify_new_listing, listing_id)
     flash(request, "Listing submitted successfully. It is now pending review.", "success")
     return RedirectResponse(
         url=request.url_for("landlord_listings_view"),
@@ -460,6 +468,7 @@ async def landlord_listing_status_action(
     listing_id: int,
     request: Request,
     db: SessionDep,
+    background_tasks: BackgroundTasks,
 ):
     user, redirect = await _landlord_or_redirect(request, db)
     if redirect is not None:
@@ -470,6 +479,11 @@ async def landlord_listing_status_action(
     if not result.get("ok"):
         flash(request, result.get("error", "Unable to update listing status."), "danger")
     else:
+        if action in {"verify", "approve", "reject"}:
+            background_tasks.add_task(
+                notifications.notify_listing_update,
+                listing_id,
+            )
         flash(request, f"Listing marked {result['listing']['status']}.", "success")
     return RedirectResponse(
         url=request.url_for("landlord_listings_view"),

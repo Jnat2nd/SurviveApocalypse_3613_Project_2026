@@ -138,6 +138,7 @@ celerybeat.pid
 # Environments
 .env
 .envrc
+.vapid_private.pem
 .venv
 env/
 venv/

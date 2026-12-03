@@ -1,8 +1,8 @@
-from fastapi import Form, HTTPException, Request, UploadFile, status
+from fastapi import BackgroundTasks, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
 from app.dependencies.auth import AuthDep
-from app.services import messaging
+from app.services import messaging, notifications
 from app.utilities.flash import flash
 
 from . import router, templates
@@ -77,6 +77,7 @@ async def delete_conversation_action(
 async def start_message_action(
     request: Request,
     user: AuthDep,
+    background_tasks: BackgroundTasks,
     body: str = Form(...),
     recipient_id: int | None = Form(default=None),
     listing_id: int | None = Form(default=None),
@@ -93,6 +94,11 @@ async def start_message_action(
             url="/app/messages",
             status_code=status.HTTP_303_SEE_OTHER,
         )
+    background_tasks.add_task(
+        notifications.notify_new_message,
+        result["conversation_id"],
+        user.id,
+    )
     flash(request, "Message sent.", "success")
     return RedirectResponse(
         url=request.url_for(
@@ -135,6 +141,7 @@ async def send_message_action(
     conversation_id: int,
     request: Request,
     user: AuthDep,
+    background_tasks: BackgroundTasks,
     body: str = Form(default=""),
     attachment: UploadFile | None = None,
 ):
@@ -160,6 +167,11 @@ async def send_message_action(
         flash(request, result.get("error", "Could not send message."), "danger")
     else:
         flash(request, "Message sent.", "success")
+        background_tasks.add_task(
+            notifications.notify_new_message,
+            result["conversation_id"],
+            user.id,
+        )
     return RedirectResponse(
         url=request.url_for(
             "message_thread_view",

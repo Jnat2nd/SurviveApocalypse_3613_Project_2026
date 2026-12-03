@@ -1,0 +1,171 @@
+{% extends "authenticated-base.html" %}
+
+{% block title %}Notifications · NestLink{% endblock %}
+
+{% block subpage_content %}
+<section class="container py-4" style="max-width: 760px">
+  <h1 class="h2">Notification preferences</h1>
+  <p>Choose which updates you receive and enable browser push on this device.</p>
+
+  <form id="notification-preferences" class="vstack gap-3 mb-4">
+    <label><input type="checkbox" name="messages"> New chat messages</label>
+    {% if user.role == "landlord" %}
+    <label><input type="checkbox" name="listing_updates"> Listing verification and status updates</label>
+    {% else %}
+    <input type="checkbox" name="listing_updates" hidden>
+    {% endif %}
+    {% if user.role == "admin" %}
+    <label><input type="checkbox" name="admin_alerts"> New listings and support requests</label>
+    {% else %}
+    <input type="checkbox" name="admin_alerts" hidden>
+    {% endif %}
+    <p id="preference-status" role="status" aria-live="polite"></p>
+  </form>
+
+  <div class="d-flex gap-2 align-items-center mb-5">
+    <button class="btn btn-primary" id="push-toggle" type="button">Enable browser push</button>
+    <span id="push-status" role="status" aria-live="polite"></span>
+  </div>
+
+  {% if user.role != "admin" %}
+  <hr>
+  <h2 class="h4">Request support</h2>
+  <p>Send a message to the admin team. Your request will be saved and the team notified.</p>
+  <form id="support-request-form">
+    <label class="form-label" for="support-message">How can we help?</label>
+    <textarea class="form-control mb-2" id="support-message" maxlength="2000" rows="4" required></textarea>
+    <button class="btn btn-outline-primary" type="submit">Send support request</button>
+    <p id="support-status" role="status" aria-live="polite"></p>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}
+
+{% block subpage_scripts %}
+<script>
+(() => {
+  const form = document.getElementById("notification-preferences");
+  const preferenceStatus = document.getElementById("preference-status");
+  const pushButton = document.getElementById("push-toggle");
+  const pushStatus = document.getElementById("push-status");
+  let savedPreferences = {};
+
+  async function request(url, options = {}) {
+    const response = await fetch(url, {
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+      ...options,
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "The request failed.");
+    return data;
+  }
+
+  function preferences() {
+    return {
+      ...savedPreferences,
+      ...Object.fromEntries(
+      [...form.elements]
+        .filter((element) => element.name && !element.hidden)
+        .map((element) => [element.name, element.checked])
+      ),
+    };
+  }
+
+  async function savePreferences() {
+    try {
+      savedPreferences = await request("/api/notifications/preferences", {
+        method: "PUT",
+        body: JSON.stringify(preferences()),
+      });
+      preferenceStatus.textContent = "Preferences saved.";
+    } catch (error) {
+      preferenceStatus.textContent = error.message;
+    }
+  }
+
+  function decodeKey(value) {
+    const padded = value + "=".repeat((4 - value.length % 4) % 4);
+    const raw = atob(padded.replace(/-/g, "+").replace(/_/g, "/"));
+    return Uint8Array.from(raw, (character) => character.charCodeAt(0));
+  }
+
+  async function refreshPushState() {
+    if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+      pushButton.disabled = true;
+      pushStatus.textContent = "Browser push is not supported in this browser.";
+      return;
+    }
+    const registration = await navigator.serviceWorker.getRegistration("/");
+    const subscription = registration && await registration.pushManager.getSubscription();
+    pushButton.textContent = subscription ? "Disable browser push" : "Enable browser push";
+  }
+
+  form.addEventListener("change", savePreferences);
+  pushButton.addEventListener("click", async () => {
+    pushButton.disabled = true;
+    try {
+      const registration = await navigator.serviceWorker.register("/service-worker.js");
+      const activeRegistration = await navigator.serviceWorker.ready;
+      let subscription = await activeRegistration.pushManager.getSubscription();
+      if (subscription) {
+        await request("/api/notifications/subscriptions", {
+          method: "DELETE",
+          body: JSON.stringify(subscription.toJSON()),
+        });
+        await subscription.unsubscribe();
+        pushStatus.textContent = "Browser push disabled on this device.";
+      } else {
+        const { public_key: publicKey } = await request("/api/notifications/public-key");
+        const permission = await Notification.requestPermission();
+        if (permission !== "granted") throw new Error("Notification permission was not granted.");
+        subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: decodeKey(publicKey),
+        });
+        await request("/api/notifications/subscriptions", {
+          method: "POST",
+          body: JSON.stringify(subscription.toJSON()),
+        });
+        pushStatus.textContent = "Browser push enabled on this device.";
+      }
+      await refreshPushState();
+    } catch (error) {
+      pushStatus.textContent = error.message;
+    } finally {
+      pushButton.disabled = false;
+    }
+  });
+
+  request("/api/notifications/preferences")
+    .then((values) => {
+      savedPreferences = values;
+      for (const [name, checked] of Object.entries(values)) {
+        const input = form.elements.namedItem(name);
+        if (input) input.checked = checked;
+      }
+      return refreshPushState();
+    })
+    .catch((error) => { preferenceStatus.textContent = error.message; });
+
+  const supportForm = document.getElementById("support-request-form");
+  if (supportForm) {
+    supportForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const status = document.getElementById("support-status");
+      const message = document.getElementById("support-message").value;
+      try {
+        await request("/api/notifications/support-requests", {
+          method: "POST",
+          body: JSON.stringify({ message }),
+        });
+        supportForm.reset();
+        status.textContent = "Your request was sent to the admin team.";
+      } catch (error) {
+        status.textContent = error.message;
+      }
+    });
+  }
+})();
+</script>
+{% endblock %}

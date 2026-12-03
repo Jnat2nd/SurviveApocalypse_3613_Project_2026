@@ -7,6 +7,10 @@
     <nav class="app-topnav" aria-label="App">
       <a class="{{ 'is-active' if request.url.path == '/app' }}" href="{{ url_for('user_home_view') }}">Home</a>
       <a class="{{ 'is-active' if request.url.path.startswith('/app/messages') }}" href="{{ url_for('messages_inbox_view') }}">Messages</a>
+      <a class="{{ 'is-active' if request.url.path == '/app/notifications' }}" href="/app/notifications">Notifications</a>
+      {% if user.role == "admin" %}
+      <a class="{{ 'is-active' if request.url.path == '/admin/support' }}" href="/admin/support">Support requests</a>
+      {% endif %}
       {% if user.role == "landlord" %}
       <a class="{{ 'is-active' if request.url.path == '/landlord/listings' }}" href="/landlord/listings">My listings</a>
       <a class="{{ 'is-active' if request.url.path == '/landlord/listings/new' }}" href="{{ url_for('landlord_listing_new_view') }}">New listing</a>

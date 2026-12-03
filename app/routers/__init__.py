@@ -26,6 +26,7 @@ from . import (
     accommodation,
     landlord_listing,
     messaging,
+    notifications,
 )
 
 api_router.include_router(accommodation.router)
