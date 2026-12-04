@@ -613,6 +613,9 @@ class TestSubmitListingService:
             "shared-kitchen",
             "storage",
             "study_area",
+            "security_cameras",
+            "water_included",
+            "electricity_included",
             "utilities_included",
             "wifi",
         }

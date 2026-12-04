@@ -107,6 +107,28 @@ def test_landlord_can_open_the_listing_form(client):
     assert 'pattern="^(?:[0-9\\s.\\-()]){7,20}$"' in response.text
     assert 'placeholder="1 (555) 555-0199"' in response.text
     assert "Submit Listing" in response.text
+    assert 'id="selected-photos"' in response.text
+    assert 'id="selected-documents"' in response.text
+
+
+@pytest.mark.parametrize(
+    "amenity", ["security_cameras", "water_included", "electricity_included"]
+)
+def test_form_accepts_each_displayed_amenity(client, engine, amenity):
+    _sign_in(client, "landlord2", "land-dev")
+
+    response = client.post(
+        "/landlord/listings/new",
+        data={**VALID_FORM, "amenities": [amenity]},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    with Session(engine) as session:
+        created = session.exec(
+            select(Listing).where(Listing.title == "Garden Studio")
+        ).one()
+    assert created.amenities == amenity
 
 
 def test_uploaded_images_are_saved_and_recorded_on_listing(client, engine, isolated_upload_dir):
@@ -204,6 +226,13 @@ def test_landlord_can_correct_a_listing_requested_for_changes(
     submitted = client.post(
         "/landlord/listings/new",
         data=VALID_FORM,
+        files=[
+            _upload("front.jpg", _image_bytes("JPEG"), "image/jpeg"),
+            (
+                "ownership_documents",
+                ("deed.pdf", b"%PDF-1.7\nownership proof", "application/pdf"),
+            ),
+        ],
         follow_redirects=False,
     )
     assert submitted.status_code == 303
@@ -211,6 +240,8 @@ def test_landlord_can_correct_a_listing_requested_for_changes(
         listing = session.exec(
             select(Listing).where(Listing.title == "Garden Studio")
         ).one()
+    photo_name = listing.photos
+    document_name = listing.ownership_documents
 
     client.cookies.clear()
     _sign_in(client, "admin", "admin-dev")
@@ -236,10 +267,17 @@ def test_landlord_can_correct_a_listing_requested_for_changes(
         "/landlord/listings"
     ).text
     assert "12 Oak Street" in edit_page.text
+    assert photo_name in edit_page.text
+    assert document_name in edit_page.text
 
     revised = client.post(
         f"/landlord/listings/{listing.id}/edit",
-        data={**VALID_FORM, "address": "44 Maple Avenue"},
+        data={
+            **VALID_FORM,
+            "address": "44 Maple Avenue",
+            "remove_photos": photo_name,
+            "remove_ownership_documents": document_name,
+        },
         follow_redirects=False,
     )
     assert revised.status_code == 303
@@ -247,6 +285,8 @@ def test_landlord_can_correct_a_listing_requested_for_changes(
         updated = session.get(Listing, listing.id)
     assert updated.address == "44 Maple Avenue"
     assert updated.status == "pending_review"
+    assert updated.photos == ""
+    assert updated.ownership_documents == ""
 
 
 def test_form_submission_reuses_shared_listing_submitter(monkeypatch, client, isolated_upload_dir):
