@@ -30,6 +30,16 @@ Open http://127.0.0.1:5000 — SSR auth shell; scenario JSON under `/api` and Op
 
 JSON login: `POST /api/auth/login` with `{"email","password"}`. Other scenario endpoints identify the caller with the `X-User-Id` header (demo auth).
 
+## Listing review
+
+New listings enter `pending_review` and stay hidden until an admin reviews them.
+Admins can approve and publish immediately, request changes, or reject with a
+reason from the admin listings page. Requested changes and rejected listings
+remain hidden until their landlord updates and resubmits them for review. Review decisions
+are stored as append-only records in `review_decision`, including the listing,
+admin, decision, reason, and timestamp. Proof-of-ownership PDFs can be attached
+to a submission and are available only to admins.
+
 ## Student brief
 
 See [`ASSIGNMENT.md`](ASSIGNMENT.md) and [`docs/ACCEPTANCE.md`](docs/ACCEPTANCE.md).

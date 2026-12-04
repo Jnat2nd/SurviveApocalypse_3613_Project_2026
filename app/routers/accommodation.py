@@ -51,8 +51,9 @@ class ListingBody(BaseModel):
 
 class TransitionBody(BaseModel):
     action: str = Field(
-        description="verify | approve | reject | activate | deactivate | resubmit"
+        description="verify | approve | request_changes | reject | activate | deactivate | resubmit"
     )
+    reason: str = ""
 
 
 class MessageBody(BaseModel):
@@ -71,8 +72,12 @@ def login(body: LoginBody) -> dict[str, Any]:
     return {"user": user, "access_token": access_token, "token_type": "bearer"}
 
 
-@router.post("/landlord/listings")
-def submit(body: ListingBody, current_user: ApiUserDep) -> dict[str, Any]:
+def submit_listing(
+    body: ListingBody,
+    current_user: ApiUserDep,
+    *,
+    ownership_documents: str = "",
+) -> dict[str, Any]:
     result = listings.submit_listing(
         current_user.id,
         title=body.title,
@@ -87,10 +92,16 @@ def submit(body: ListingBody, current_user: ApiUserDep) -> dict[str, Any]:
         contact_phone=body.contact_phone,
         contact_email=body.contact_email,
         photos=body.photos,
+        ownership_documents=ownership_documents,
     )
     if not result.get("ok"):
         raise HTTPException(status_code=400, detail=result.get("error"))
     return result
+
+
+@router.post("/landlord/listings")
+def submit(body: ListingBody, current_user: ApiUserDep) -> dict[str, Any]:
+    return submit_listing(body, current_user)
 
 
 @router.post("/listings/{listing_id}/transition")
@@ -99,7 +110,9 @@ def transition(
     body: TransitionBody,
     current_user: ApiUserDep,
 ) -> dict[str, Any]:
-    result = listings.transition(current_user.id, listing_id, body.action)
+    result = listings.transition(
+        current_user.id, listing_id, body.action, reason=body.reason
+    )
     if not result.get("ok"):
         code = result.get("code")
         status_code = 400
@@ -107,6 +120,8 @@ def transition(
             status_code = 403
         elif code == "not_found":
             status_code = 404
+        elif code == "reason_required":
+            status_code = 422
         raise HTTPException(status_code=status_code, detail=result.get("error"))
     return result
 

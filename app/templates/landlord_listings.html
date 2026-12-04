@@ -30,7 +30,20 @@
           {% if listing.security_deposit %}<p class="card-text mb-2"><strong>Security deposit:</strong> {{ listing.security_deposit | e }}</p>{% endif %}
           <p class="card-text mb-2"><strong>Utilities included:</strong> {{ listing.utilities_included | e }}</p>
           <p class="card-text mb-2"><strong>Amenities:</strong> {{ listing.amenities | e }}</p>
-          <p class="card-text mb-0"><strong>Status:</strong> {{ listing.status | e }}</p>
+          <p class="card-text mb-0"><strong>Status:</strong> {{ listing.status | replace('_', ' ') | title | e }}</p>
+          {% if listing.review_history %}
+          <div class="border-top pt-3 mt-3">
+            <h3 class="h6">Admin review history</h3>
+            <ul class="mb-0">
+              {% for entry in listing.review_history %}
+              <li>{{ entry.decision | replace('_', ' ') | title | e }}{% if entry.reason %}: {{ entry.reason | e }}{% endif %}</li>
+              {% endfor %}
+            </ul>
+          </div>
+          {% endif %}
+          {% if listing.status in ['changes_requested', 'rejected'] %}
+          <a class="btn btn-primary mt-3" href="{{ url_for('landlord_listing_edit_view', listing_id=listing.id) }}">Update and resubmit</a>
+          {% endif %}
         </div>
       </article>
     </div>

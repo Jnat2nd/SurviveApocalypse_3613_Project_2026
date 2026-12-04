@@ -2,11 +2,14 @@
 
 import jwt
 import pytest
-from sqlmodel import select
+from sqlalchemy import inspect, text
+from sqlmodel import create_engine, select
 
+import app.database as database_module
 from app.config import get_settings
 from app.models.listing import Listing
 from app.models.message import Message
+from app.models.review_decision import ReviewDecision
 from app.models.user import User
 from app.repositories.user import UserRepository
 from app.schemas.user import RegularUserCreate, UserUpdate
@@ -47,6 +50,12 @@ class TestHealthAndPublicApi:
         assert "/api/landlord/listings" in paths
         assert "/api/listings/{listing_id}/transition" in paths
         assert "/api/student/messages" in paths
+        assert "ownership_documents" not in {
+            parameter["name"]
+            for parameter in paths["/api/landlord/listings"]["post"].get(
+                "parameters", []
+            )
+        }
 
     def test_config_panel_is_disabled_by_default(self, client):
         assert client.get("/config/login").status_code == 404
@@ -218,7 +227,10 @@ class TestListingEndpoints:
         titles = [listing["title"] for listing in body["listings"]]
         assert "Verified Active Flat" in titles
         assert "Pending Unit" not in titles
-        assert all(listing["status"] == "active" for listing in body["listings"])
+        assert all(
+            listing["status"] in {"active", "approved"}
+            for listing in body["listings"]
+        )
 
     def test_admin_list_returns_all_listings_without_ok_key(self, api):
         response = api.client.get(
@@ -228,7 +240,10 @@ class TestListingEndpoints:
         assert response.status_code == 200
         body = response.json()
         assert "ok" not in body
-        assert {item["status"] for item in body["listings"]} >= {"active", "pending"}
+        assert {item["status"] for item in body["listings"]} >= {
+            "active",
+            "pending_review",
+        }
 
     def test_users_endpoint_excludes_password_and_role(self, api):
         response = api.client.get("/api/users", headers=api.headers_for("admin"))
@@ -255,6 +270,31 @@ class TestListingEndpoints:
 
         assert response.status_code == 400
         assert "not available for messaging" in _detail(response)
+
+    def test_admin_review_queue_can_record_a_decision(self, api):
+        listing = api.submit("Admin Queue Listing")
+        login = api.client.post(
+            "/login",
+            data={"username": "admin", "password": "admin-dev"},
+            follow_redirects=False,
+        )
+        assert login.status_code == 303
+
+        page = api.client.get("/admin/listings")
+        assert page.status_code == 200
+        assert "Admin Queue Listing" in page.text
+        assert "Approve and publish" in page.text
+
+        response = api.client.post(
+            f"/admin/listings/{listing['id']}/review",
+            data={
+                "decision": "request_changes",
+                "reason": "Please verify the address.",
+            },
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+        assert api.status(listing["id"]) == "changes_requested"
 
     def test_api_listing_submission_normalizes_phone(self, api):
         listing = api.submit(
@@ -334,7 +374,7 @@ class TestListingEndpoints:
 
         assert response.status_code == expected_code
         assert expected_detail in _detail(response)
-        assert api.status(listing["id"]) == "pending"
+        assert api.status(listing["id"]) == "pending_review"
 
     @pytest.mark.parametrize(
         ("method", "path", "kwargs"),
@@ -367,15 +407,111 @@ class TestListingEndpoints:
 
 
 class TestPersistenceThroughApi:
-    def test_submitted_listing_is_stored_as_pending(self, api, persistence_session):
+    def test_submitted_listing_is_stored_as_pending_review(self, api, persistence_session):
         listing = api.submit("Persisted Pending Unit")
 
         stored = persistence_session.get(Listing, listing["id"])
 
         assert stored is not None
-        assert stored.status == "pending"
+        assert stored.status == "pending_review"
         assert (stored.flag_pending, stored.flag_verified, stored.flag_active, stored.flag_rejected) == (1, 0, 0, 0)
         assert stored.title == "Persisted Pending Unit"
+
+    def test_approval_publishes_immediately_and_is_audited(
+        self, api, persistence_session
+    ):
+        listing = api.submit("Immediate Approval")
+        admin_id = api.user_id("admin@example.com", "admin-dev")
+
+        approved = api.transition(
+            listing["id"], "approve", api.headers_for("admin")
+        )
+        assert approved.status_code == 200
+        assert approved.json()["listing"]["status"] == "approved"
+        assert "Immediate Approval" in {
+            item["title"] for item in api.browse("student")
+        }
+
+        decision = persistence_session.exec(
+            select(ReviewDecision).where(ReviewDecision.listing_id == listing["id"])
+        ).one()
+        assert decision.admin_id == admin_id
+        assert decision.decision == "approved"
+        assert decision.reason == ""
+        assert decision.timestamp is not None
+        with pytest.raises(ValueError, match="append-only"):
+            persistence_session.delete(decision)
+            persistence_session.commit()
+        persistence_session.rollback()
+        assert len(
+            persistence_session.exec(
+                select(ReviewDecision).where(
+                    ReviewDecision.listing_id == listing["id"]
+                )
+            ).all()
+        ) == 1
+
+    def test_changes_requested_hides_listing_and_records_reason(
+        self, api, persistence_session
+    ):
+        listing = api.submit("Needs Changes")
+        admin = api.headers_for("admin")
+
+        missing_reason = api.transition(listing["id"], "request_changes", admin)
+        assert missing_reason.status_code == 422
+        assert api.status(listing["id"]) == "pending_review"
+
+        response = api.transition(
+            listing["id"],
+            "request_changes",
+            admin,
+            reason="Please provide proof of ownership.",
+        )
+        assert response.status_code == 200
+        assert response.json()["listing"]["status"] == "changes_requested"
+        assert "Needs Changes" not in {
+            item["title"] for item in api.browse("student")
+        }
+        decision = persistence_session.exec(
+            select(ReviewDecision).where(ReviewDecision.listing_id == listing["id"])
+        ).one()
+        assert decision.decision == "changes_requested"
+        assert decision.reason == "Please provide proof of ownership."
+
+        assert api.transition(
+            listing["id"], "resubmit", api.headers_for("landlord")
+        ).status_code == 200
+        assert api.status(listing["id"]) == "pending_review"
+        assert api.transition(
+            listing["id"], "approve", admin
+        ).status_code == 200
+        assert len(
+            persistence_session.exec(
+                select(ReviewDecision).where(
+                    ReviewDecision.listing_id == listing["id"]
+                )
+            ).all()
+        ) == 2
+
+    def test_rejection_requires_and_records_a_reason(self, api, persistence_session):
+        listing = api.submit("Rejected With Reason")
+        admin = api.headers_for("admin")
+
+        assert api.transition(listing["id"], "reject", admin).status_code == 422
+        response = api.transition(
+            listing["id"],
+            "reject",
+            admin,
+            reason="Ownership could not be verified.",
+        )
+
+        assert response.status_code == 200
+        assert api.status(listing["id"]) == "rejected"
+        decision = persistence_session.exec(
+            select(ReviewDecision).where(ReviewDecision.listing_id == listing["id"])
+        ).one()
+        assert decision.decision == "rejected"
+        assert decision.reason == "Ownership could not be verified."
 
     def test_transition_updates_persisted_status_and_flags(self, api, persistence_session):
         listing = api.submit("Persisted Transition Unit")
@@ -424,6 +560,21 @@ class TestPersistenceThroughApi:
 
 
 class TestDatabaseServices:
+    def test_existing_listing_table_is_migrated_for_ownership_documents(
+        self, monkeypatch
+    ):
+        legacy_engine = create_engine("sqlite://")
+        with legacy_engine.begin() as connection:
+            connection.execute(text("CREATE TABLE listing (id INTEGER PRIMARY KEY)"))
+        monkeypatch.setattr(database_module, "engine", legacy_engine)
+
+        database_module._add_missing_listing_columns()
+
+        columns = {
+            column["name"] for column in inspect(legacy_engine).get_columns("listing")
+        }
+        assert "ownership_documents" in columns
+
     def test_save_password(self, test_session):
         repository = UserRepository(test_session)
         service = AuthService(repository)

@@ -6,6 +6,7 @@ from app.dependencies.session import SessionDep
 from app.services import listings as listing_service
 
 from . import router, templates
+
 AREA_OPTIONS = [
     {"value": "st_augustine", "label": "St. Augustine"},
     {"value": "mount_hope", "label": "Mount Hope"},
@@ -136,7 +137,10 @@ async def landlord_listings_view(
         )
 
     rows = [
-        item
+        {
+            **item,
+            "review_history": listing_service.review_history(item["id"]),
+        }
         for item in listing_service.list_all()
         if item.get("landlord_id") == user.id
     ]

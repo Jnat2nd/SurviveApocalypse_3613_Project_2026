@@ -10,6 +10,7 @@ from sqlmodel import Session, select
 from app.database import engine
 from app.models.listing import Listing
 from app.models.message import Message
+from app.models.review_decision import ReviewDecision
 from app.services.housing_auth import get_user, is_eligible_student
 from app.services.lifecycle import (
     ACTIONS,
@@ -38,9 +39,12 @@ AMENITY_LABELS = {
     "parking": "Parking",
     "river-view": "River View",
     "security": "Security",
+    "security_cameras": "Security Cameras",
     "shared-kitchen": "Shared Kitchen",
     "storage": "Storage",
     "study_area": "Study Area",
+    "water_included": "Water Included",
+    "electricity_included": "Electricity Included",
     "utilities_included": "Utilities Included",
     "wifi": "WiFi",
 }
@@ -166,6 +170,7 @@ def submit_listing(
     security_deposit: int = 0,
     utilities_included: str = "no",
     photos: str = "",
+    ownership_documents: str = "",
 ) -> dict[str, Any]:
     user = get_user(landlord_id)
     if not user or user["role"] != "landlord":
@@ -204,6 +209,7 @@ def submit_listing(
             contact_phone=contact_phone,
             contact_email=contact_email,
             photos=photos,
+            ownership_documents=ownership_documents,
             **initial_fields,
             created_at=_now(),
         )
@@ -213,12 +219,18 @@ def submit_listing(
         return {"ok": True, "listing": listing.model_dump()}
 
 
-def transition(actor_id: int, listing_id: int, action: str) -> dict[str, Any]:
+def transition(
+    actor_id: int,
+    listing_id: int,
+    action: str,
+    reason: str = "",
+) -> dict[str, Any]:
     actor = get_user(actor_id)
     if not actor:
         return {"ok": False, "code": "forbidden", "error": "unknown user"}
     if action not in ACTIONS:
         return {"ok": False, "code": "invalid_action", "error": f"action must be one of {ACTIONS}"}
+    reason = str(reason or "").strip()
 
     with Session(engine) as session:
         listing = session.get(Listing, listing_id)
@@ -226,7 +238,7 @@ def transition(actor_id: int, listing_id: int, action: str) -> dict[str, Any]:
             return {"ok": False, "code": "not_found", "error": "listing not found"}
         row = listing.model_dump()
 
-        if action in {"verify", "approve", "reject"}:
+        if action in {"verify", "approve", "request_changes", "reject"}:
             if actor["role"] != "admin":
                 return {"ok": False, "code": "forbidden", "error": "admin only"}
         elif action in {"activate", "deactivate", "resubmit", "submit"}:
@@ -235,12 +247,139 @@ def transition(actor_id: int, listing_id: int, action: str) -> dict[str, Any]:
         else:
             return {"ok": False, "code": "invalid_action", "error": f"action must be one of {ACTIONS}"}
 
+        if action in {"request_changes", "reject"} and not reason:
+            return {
+                "ok": False,
+                "code": "reason_required",
+                "error": "a reason is required for this decision",
+            }
+
         result = apply_action(row, action)
         if not result.get("ok"):
             if "code" not in result:
                 result = {**result, "code": "invalid_transition"}
             return result
 
+        updated = result["row"]
+        listing.status = updated["status"]
+        listing.flag_pending = updated["flag_pending"]
+        listing.flag_verified = updated["flag_verified"]
+        listing.flag_active = updated["flag_active"]
+        listing.flag_rejected = updated["flag_rejected"]
+        session.add(listing)
+        if action in {"verify", "approve", "request_changes", "reject"}:
+            decision = {
+                "verify": "approved",
+                "approve": "approved",
+                "request_changes": "changes_requested",
+                "reject": "rejected",
+            }[action]
+            session.add(
+                ReviewDecision(
+                    listing_id=listing.id,
+                    admin_id=actor_id,
+                    decision=decision,
+                    reason=reason,
+                )
+            )
+        session.commit()
+        session.refresh(listing)
+        return {"ok": True, "listing": listing.model_dump()}
+
+
+def revise_and_resubmit(
+    landlord_id: int,
+    listing_id: int,
+    *,
+    title: str,
+    description: str,
+    area: str,
+    property_type: str,
+    address: str,
+    price: int,
+    security_deposit: int,
+    utilities_included: str,
+    amenities: str,
+    contact_phone: str,
+    contact_email: str,
+    photos: str | None = None,
+    ownership_documents: str | None = None,
+    remove_photos: list[str] | None = None,
+    remove_ownership_documents: list[str] | None = None,
+) -> dict[str, Any]:
+    landlord = get_user(landlord_id)
+    if not landlord or landlord["role"] != "landlord":
+        return {"ok": False, "code": "forbidden", "error": "landlords only"}
+
+    with Session(engine) as session:
+        listing = session.get(Listing, listing_id)
+        if listing is None:
+            return {"ok": False, "code": "not_found", "error": "listing not found"}
+        if listing.landlord_id != landlord_id:
+            return {"ok": False, "code": "forbidden", "error": "owner only"}
+        if normalize_status(listing.status) not in {
+            "changes_requested",
+            "rejected",
+        }:
+            return {
+                "ok": False,
+                "code": "invalid_transition",
+                "error": "only listings with requested changes or rejection can be revised",
+            }
+
+        area = str(area or "").strip().lower()
+        if area not in ALLOWED_AREAS:
+            return {
+                "ok": False,
+                "code": "invalid_area",
+                "error": f"area must be one of {sorted(ALLOWED_AREAS)}",
+            }
+        if price <= 0:
+            return {
+                "ok": False,
+                "code": "invalid_price",
+                "error": "price must be positive",
+            }
+        try:
+            amenities = normalize_listing_amenities(amenities)
+        except ValueError as exc:
+            return {"ok": False, "code": "invalid_amenity", "error": str(exc)}
+
+        listing.title = title
+        listing.description = description
+        listing.area = area
+        listing.property_type = property_type
+        listing.address = address
+        listing.price = price
+        listing.security_deposit = security_deposit
+        listing.utilities_included = utilities_included
+        listing.amenities = amenities
+        listing.contact_phone = contact_phone
+        listing.contact_email = contact_email
+        if photos is not None or remove_photos:
+            existing_photos = [
+                name
+                for name in listing.photos.split(",")
+                if name and name not in (remove_photos or [])
+            ]
+            new_photos = [name for name in (photos or "").split(",") if name]
+            listing.photos = ",".join(dict.fromkeys([*existing_photos, *new_photos]))
+        if ownership_documents is not None or remove_ownership_documents:
+            existing_documents = [
+                name
+                for name in listing.ownership_documents.split(",")
+                if name and name not in (remove_ownership_documents or [])
+            ]
+            new_documents = [
+                name for name in (ownership_documents or "").split(",") if name
+            ]
+            listing.ownership_documents = ",".join(
+                dict.fromkeys([*existing_documents, *new_documents])
+            )
+
+        result = apply_action(listing.model_dump(), "resubmit")
+        if not result.get("ok"):
+            return result
         updated = result["row"]
         listing.status = updated["status"]
         listing.flag_pending = updated["flag_pending"]
@@ -344,9 +483,24 @@ def list_all(*, status: str | None = None) -> list[dict[str, Any]]:
         if normalized_status:
             if normalized_status == "approved":
                 stmt = stmt.where(Listing.status.in_({"approved", "verified"}))
+            elif normalized_status == "pending_review":
+                stmt = stmt.where(Listing.status.in_({"pending_review", "pending"}))
             else:
                 stmt = stmt.where(Listing.status == normalized_status)
-        return [r.model_dump() for r in session.exec(stmt).all()]
+        items = [r.model_dump() for r in session.exec(stmt).all()]
+        for item in items:
+            item["status"] = normalize_status(item["status"])
+        return items
+
+
+def review_history(listing_id: int) -> list[dict[str, Any]]:
+    with Session(engine) as session:
+        decisions = session.exec(
+            select(ReviewDecision)
+            .where(ReviewDecision.listing_id == listing_id)
+            .order_by(ReviewDecision.timestamp, ReviewDecision.id)
+        ).all()
+        return [decision.model_dump() for decision in decisions]
 
 
 def send_message(student_id: int, listing_id: int, body: str) -> dict[str, Any]:

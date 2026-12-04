@@ -11,7 +11,7 @@
 <section class="listing-form-page">
   <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
     <div>
-      <h1>Create a listing</h1>
+      <h1>{% if listing_id %}Update a listing{% else %}Create a listing{% endif %}</h1>
       <p class="text-body-secondary mb-0">Add the details students need to decide whether a property fits them. Required fields are marked with an asterisk.</p>
     </div>
     <a class="btn btn-outline-secondary" href="{{ url_for('landlord_listings_view') }}">Back to my listings</a>
@@ -21,7 +21,7 @@
   <div class="alert alert-danger" role="alert">{{ submit_error | e }}</div>
   {% endif %}
 
-  <form id="listing-form" method="post" action="{{ url_for('landlord_listing_new_action') }}" enctype="multipart/form-data" novalidate>
+  <form id="listing-form" method="post" action="{% if listing_id %}{{ url_for('landlord_listing_edit_action', listing_id=listing_id) }}{% else %}{{ url_for('landlord_listing_new_action') }}{% endif %}" enctype="multipart/form-data" novalidate>
     <div class="row g-4">
       <div class="col-12">
         <div class="card form-card">
@@ -152,11 +152,23 @@
             <p class="form-text mb-0">Select multiple JPG, JPEG, PNG, or WebP images. Maximum 5MB per image.</p>
           </div>
         </div>
+
+        <div class="col-12">
+          <div class="card form-card">
+            <div class="card-header"><h2 class="h5 mb-0">6. Proof of ownership</h2></div>
+            <div class="card-body">
+              <label class="form-label" for="ownership_documents">Ownership documents <span class="text-body-secondary">(optional)</span></label>
+              <input class="form-control{% if errors.get('ownership_documents') %} is-invalid{% endif %}" type="file" id="ownership_documents" name="ownership_documents" multiple accept=".pdf,application/pdf">
+              {{ field_error('ownership_documents') }}
+              <p class="form-text mb-0">Upload PDF proof of ownership or authorization. Files are visible only to admins and are limited to 5MB each.</p>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
 
     <div class="d-flex flex-wrap align-items-center gap-3 mt-4">
-      <button class="btn btn-primary btn-lg" id="submit-listing" type="submit">Submit Listing</button>
+      <button class="btn btn-primary btn-lg" id="submit-listing" type="submit">{% if listing_id %}Save updates and resubmit{% else %}Submit Listing{% endif %}</button>
       <a class="btn btn-outline-secondary" href="{{ url_for('landlord_listings_view') }}">Cancel</a>
       <div id="form-status" class="alert alert-info mb-0 d-none" role="status" aria-live="polite">Submitting your listing...</div>
     </div>

@@ -9,13 +9,19 @@ ACTIONS = (
     "submit",
     "verify",
     "approve",
+    "request_changes",
     "reject",
     "activate",
     "deactivate",
     "resubmit",
 )
 
-LEGACY_STATUS_ALIASES = {"verified": "approved"}
+LEGACY_STATUS_ALIASES = {
+    "verified": "approved",
+    "pending": "pending_review",
+    "pending review": "pending_review",
+    "changes requested": "changes_requested",
+}
 
 
 class InvalidTransitionError(ValueError):
@@ -41,31 +47,45 @@ class ListingState(ABC):
 
 
 class PendingState(ListingState):
-    value = "pending"
+    value = "pending_review"
     visible_to_students = False
     messageable = False
-    allowed_actions = frozenset({"submit", "verify", "approve", "reject"})
+    allowed_actions = frozenset(
+        {"submit", "verify", "approve", "request_changes", "reject"}
+    )
 
     def _transition(self, action: str) -> ListingState:
         return {
             "submit": PendingState,
             "verify": ApprovedState,
             "approve": ApprovedState,
+            "request_changes": ChangesRequestedState,
             "reject": RejectedState,
         }[action]()
 
 
 class ApprovedState(ListingState):
     value = "approved"
-    visible_to_students = False
-    messageable = False
-    allowed_actions = frozenset({"activate", "reject"})
+    visible_to_students = True
+    messageable = True
+    allowed_actions = frozenset({"activate", "request_changes", "reject"})
 
     def _transition(self, action: str) -> ListingState:
         return {
             "activate": ActiveState,
             "reject": RejectedState,
+            "request_changes": ChangesRequestedState,
         }[action]()
+
+
+class ChangesRequestedState(ListingState):
+    value = "changes_requested"
+    visible_to_students = False
+    messageable = False
+    allowed_actions = frozenset({"resubmit"})
+
+    def _transition(self, action: str) -> ListingState:
+        return {"resubmit": PendingState}[action]()
 
 
 class RejectedState(ListingState):
@@ -107,7 +127,9 @@ def state_for(status: Any) -> ListingState:
     normalized = normalize_status(status)
     states: dict[str, type[ListingState]] = {
         PendingState.value: PendingState,
+        "pending": PendingState,
         ApprovedState.value: ApprovedState,
+        ChangesRequestedState.value: ChangesRequestedState,
         RejectedState.value: RejectedState,
         ActiveState.value: ActiveState,
         InactiveState.value: InactiveState,

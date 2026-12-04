@@ -39,6 +39,7 @@ _LISTING_COLUMN_DEFINITIONS = {
     "address": "VARCHAR NOT NULL DEFAULT ''",
     "security_deposit": "INTEGER NOT NULL DEFAULT 0",
     "utilities_included": "VARCHAR NOT NULL DEFAULT 'no'",
+    "ownership_documents": "VARCHAR NOT NULL DEFAULT ''",
 }
 
 
