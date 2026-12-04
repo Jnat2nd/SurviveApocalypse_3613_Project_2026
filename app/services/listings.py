@@ -91,12 +91,20 @@ def _parse_amenities(raw: Any) -> list[str]:
     tokens: list[str] = []
     seen: set[str] = set()
     for value in values:
-        token = str(value).strip().lower().replace(" ", "_").replace("-", "_")
+        token = str(value).strip().lower().replace(" ", "_")
         if not token or token in seen:
             continue
         seen.add(token)
         tokens.append(token)
     return tokens
+
+
+def normalize_listing_amenities(raw: Any) -> str:
+    tokens = _parse_amenities(raw)
+    invalid_amenities = [token for token in tokens if token not in ALLOWED_AMENITIES]
+    if invalid_amenities:
+        raise ValueError(f"amenities must be from {AMENITY_OPTIONS}")
+    return ",".join(tokens)
 
 
 def _normalize_amenities(raw: Any) -> str:
@@ -186,15 +194,14 @@ def submit_listing(
         }
     if price <= 0:
         return {"ok": False, "error": "price must be positive"}
-    amenity_tokens = _parse_amenities(amenities)
-    invalid_amenities = [token for token in amenity_tokens if token not in ALLOWED_AMENITIES]
-    if invalid_amenities:
+    try:
+        amenities = normalize_listing_amenities(amenities)
+    except ValueError as exc:
         return {
             "ok": False,
             "code": "invalid_amenity",
-            "error": f"amenities must be from {AMENITY_OPTIONS}",
+            "error": str(exc),
         }
-    amenities = ",".join(amenity_tokens)
 
     with Session(engine) as session:
         initial_fields = fields_for_status("pending")
