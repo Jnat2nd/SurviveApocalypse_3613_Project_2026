@@ -189,6 +189,35 @@
           </div>
         </div>
       </div>
+
+      <div class="col-12">
+        <div class="card form-card">
+          <div class="card-header"><h2 class="h5 mb-0">6. Proof of ownership</h2></div>
+          <div class="card-body">
+            <label class="form-label" for="ownership_documents">Ownership documents <span class="text-body-secondary">(optional)</span></label>
+            <input class="form-control{% if errors.get('ownership_documents') %} is-invalid{% endif %}" type="file" id="ownership_documents" name="ownership_documents" multiple accept=".pdf,application/pdf">
+            {{ field_error('ownership_documents') }}
+            <p class="form-text mb-0">Upload PDF proof of ownership or authorization. Files are visible only to admins and are limited to 5MB each.</p>
+            <ul id="selected-documents" class="list-group mt-2" aria-label="Selected ownership documents"></ul>
+            {% if existing_documents %}
+            <fieldset class="mt-3">
+              <legend class="form-label">Current proof of ownership</legend>
+              <ul class="list-group">
+                {% for document in existing_documents %}
+                <li class="list-group-item d-flex justify-content-between align-items-center gap-3">
+                  <span>{{ document | e }}</span>
+                  <label class="form-check-label">
+                    <input class="form-check-input me-1" type="checkbox" name="remove_ownership_documents" value="{{ document | e }}">
+                    Remove this document
+                  </label>
+                </li>
+                {% endfor %}
+              </ul>
+            </fieldset>
+            {% endif %}
+          </div>
+        </div>
+      </div>
     </div>
 
     <div class="d-flex flex-wrap align-items-center gap-3 mt-4">
@@ -376,6 +405,8 @@
     showAmenityPage(checkedPage ? Number(checkedPage.dataset.amenityPage) - 1 : 0);
   }
 
+  const documentInput = form.elements['ownership_documents'];
+  const selectedDocuments = document.getElementById('selected-documents');
   const requiredFields = [
     ['title', 'Title is required.'],
     ['description', 'Description is required.'],
@@ -411,6 +442,37 @@
       node.textContent = '';
     });
   }
+
+  function renderSelectedFiles(input, list) {
+    list.replaceChildren();
+    Array.from(input.files).forEach(function (file, index) {
+      const item = document.createElement('li');
+      item.className = 'list-group-item d-flex justify-content-between align-items-center gap-3';
+      const name = document.createElement('span');
+      name.textContent = file.name;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'btn btn-sm btn-outline-danger';
+      remove.textContent = 'Remove';
+      remove.setAttribute('aria-label', 'Remove ' + file.name);
+      remove.addEventListener('click', function () {
+        const remaining = new DataTransfer();
+        Array.from(input.files).forEach(function (selected, selectedIndex) {
+          if (selectedIndex !== index) {
+            remaining.items.add(selected);
+          }
+        });
+        input.files = remaining.files;
+        renderSelectedFiles(input, list);
+      });
+      item.append(name, remove);
+      list.appendChild(item);
+    });
+  }
+
+  documentInput.addEventListener('change', function () {
+    renderSelectedFiles(documentInput, selectedDocuments);
+  });
 
   form.addEventListener('submit', function (event) {
     clearErrors();
@@ -460,7 +522,6 @@
       }
     }
 
-    const photoInput = form.elements['photos'];
     let uploadError = '';
     Array.from(photoInput.files).forEach(function (file) {
       if (uploadError) {
