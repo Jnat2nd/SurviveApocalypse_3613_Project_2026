@@ -10,7 +10,6 @@ from pydantic import BaseModel, Field, field_validator
 from app.dependencies.auth import ApiAdminDep, ApiUserDep
 from app.services import housing_auth as auth
 from app.services import listings, messaging, notifications
-from app.services import listings, messaging
 from app.services.listings import normalize_listing_amenities
 from app.utilities.phone import normalize_phone
 from app.utilities.security import create_access_token
@@ -66,8 +65,9 @@ class ListingUpdateBody(BaseModel):
 
 class TransitionBody(BaseModel):
     action: str = Field(
-        description="verify | approve | reject | activate | deactivate | resubmit"
+        description="verify | approve | request_changes | reject | activate | deactivate | resubmit"
     )
+    reason: str = ""
 
 
 class MessageBody(BaseModel):
@@ -207,7 +207,9 @@ def transition(
     current_user: ApiUserDep,
     background_tasks: BackgroundTasks,
 ) -> dict[str, Any]:
-    result = listings.transition(current_user.id, listing_id, body.action)
+    result = listings.transition(
+        current_user.id, listing_id, body.action, reason=body.reason
+    )
     if not result.get("ok"):
         code = result.get("code")
         status_code = 400
@@ -215,6 +217,8 @@ def transition(
             status_code = 403
         elif code == "not_found":
             status_code = 404
+        elif code == "reason_required":
+            status_code = 422
         raise HTTPException(status_code=status_code, detail=result.get("error"))
     if body.action in {"verify", "approve", "reject"}:
         background_tasks.add_task(

@@ -38,6 +38,7 @@ _LISTING_COLUMN_DEFINITIONS = {
     "property_type": "VARCHAR NOT NULL DEFAULT ''",
     "address": "VARCHAR NOT NULL DEFAULT ''",
     "security_deposit": "INTEGER NOT NULL DEFAULT 0",
+    "ownership_documents": "VARCHAR NOT NULL DEFAULT ''",
 }
 
 _CONVERSATION_MESSAGE_COLUMN_DEFINITIONS = {
@@ -55,20 +56,6 @@ _CONVERSATION_COLUMN_DEFINITIONS = {
     "participant_two_deleted_at": "VARCHAR",
 }
 
-_CONVERSATION_MESSAGE_COLUMN_DEFINITIONS = {
-    "delivered_at": "VARCHAR",
-    "deleted_for_sender_at": "VARCHAR",
-    "deleted_for_everyone_at": "VARCHAR",
-    "attachment_path": "VARCHAR",
-    "attachment_name": "VARCHAR",
-    "attachment_content_type": "VARCHAR",
-    "attachment_size": "INTEGER",
-}
-
-_CONVERSATION_COLUMN_DEFINITIONS = {
-    "participant_one_deleted_at": "VARCHAR",
-    "participant_two_deleted_at": "VARCHAR",
-}
 
 
 def _add_missing_listing_columns() -> None:

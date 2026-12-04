@@ -54,6 +54,16 @@ Push delivery uses [OneSignal](https://onesignal.com). Create a OneSignal app (W
 
 The API exposes `/api/notifications/preferences` and `/api/notifications` for user settings and notification history; browser registration is handled by the OneSignal SDK. Push delivery runs after the main response so push service latency does not block the originating operation.
 
+## Listing review
+
+New listings enter `pending_review` and stay hidden until an admin reviews them.
+Admins can approve and publish immediately, request changes, or reject with a
+reason from the admin listings page. Requested changes and rejected listings
+remain hidden until their landlord updates and resubmits them for review. Review decisions
+are stored as append-only records in `review_decision`, including the listing,
+admin, decision, reason, and timestamp. Proof-of-ownership PDFs can be attached
+to a submission and are available only to admins.
+
 ## Student brief
 
 See [`ASSIGNMENT.md`](ASSIGNMENT.md) and [`docs/ACCEPTANCE.md`](docs/ACCEPTANCE.md).

@@ -11,6 +11,7 @@ from app.models.notification import (
     NotificationPreference,
     SupportRequest,
 )
+from app.models.review_decision import ReviewDecision
 from app.models.user import User
 
 __all__ = [
@@ -21,5 +22,6 @@ __all__ = [
     "Notification",
     "NotificationPreference",
     "SupportRequest",
+    "ReviewDecision",
     "User",
 ]

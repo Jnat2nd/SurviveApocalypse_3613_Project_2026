@@ -119,10 +119,10 @@ class ApiActions:
         assert response.status_code == 200, response.text
         return response.json()["listing"]
 
-    def transition(self, listing_id, action, headers):
+    def transition(self, listing_id, action, headers, *, reason=""):
         return self.client.post(
             f"/api/listings/{listing_id}/transition",
-            json={"action": action},
+            json={"action": action, "reason": reason},
             headers=headers,
         )
 

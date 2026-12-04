@@ -15,6 +15,16 @@ LISTING_IMAGE_DIR = Path("app/static/img")
 LISTING_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
 LISTINGS_PAGE_SIZE = 10
 _KEY_PATTERN = re.compile(r"^(?:[A-Za-z0-9_\-]+/)+[A-Za-z0-9_\-]+\.[A-Za-z0-9]+$")
+AREA_OPTIONS = [
+    {"value": "st_augustine", "label": "St. Augustine"},
+    {"value": "mount_hope", "label": "Mount Hope"},
+]
+AREA_LABELS = {option["value"]: option["label"] for option in AREA_OPTIONS}
+AMENITY_OPTIONS = [
+    {"value": value, "label": label}
+    for value, label in listing_service.AMENITY_LABELS.items()
+]
+AMENITY_LABELS = dict(listing_service.AMENITY_LABELS)
 
 
 def listing_photo_url(request: Request, name: str) -> str:
@@ -227,7 +237,6 @@ async def student_listing_detail_view(
     )
     if listing is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="listing not found")
-
     return templates.TemplateResponse(
         request=request,
         name="student_listing_detail.html",

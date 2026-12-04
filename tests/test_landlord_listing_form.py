@@ -178,7 +178,7 @@ def test_uploaded_images_are_saved_and_recorded_on_listing(client, engine, isola
     assert created.amenities == "wifi,laundry,furnished"
     assert created.contact_phone == "+5550199"
     assert created.contact_email == "landlord2@example.com"
-    assert created.status == "pending"
+    assert created.status == "pending_review"
 
     saved_names = created.photos.split(",")
     assert len(saved_names) == 2
