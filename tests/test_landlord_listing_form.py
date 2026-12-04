@@ -1,9 +1,11 @@
 import re
+from io import BytesIO
 from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from PIL import Image
 from sqlmodel import Session, select
 
 from app.models.listing import Listing
@@ -20,7 +22,7 @@ VALID_FORM = {
     "security_deposit": "500",
     "utilities_included": "yes",
     "amenities": ["wifi", "laundry", "furnished"],
-    "contact_phone": "555-0199",
+    "contact_phone": "1 (555) 555-0199",
     "contact_email": "landlord2@example.com",
 }
 
@@ -31,6 +33,13 @@ GENERATED_NAME_PATTERN = re.compile(r"^[0-9a-f]{32}\.(jpg|jpeg|png|webp)$")
 def isolated_upload_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(landlord_listing, "UPLOAD_DIR", tmp_path)
     return tmp_path
+
+
+def _image_bytes(image_format):
+    image = Image.new("RGB", (1, 1), color="blue")
+    output = BytesIO()
+    image.save(output, format=image_format)
+    return output.getvalue()
 
 
 def _upload(filename, content=b"image-bytes", content_type="image/jpeg"):
@@ -91,14 +100,19 @@ def test_landlord_can_open_the_listing_form(client):
     assert 'accept=".jpg,.jpeg,.png,.webp' in response.text
     assert "Image Filenames" not in response.text
     assert "Maximum 5MB per image." in response.text
+    assert 'class="input-group-text" aria-hidden="true">+</span>' in response.text
+    assert 'pattern="^(?:[0-9\\s.\\-()]){7,20}$"' in response.text
+    assert 'placeholder="1 (555) 555-0199"' in response.text
     assert "Submit Listing" in response.text
 
 
 def test_uploaded_images_are_saved_and_recorded_on_listing(client, engine, isolated_upload_dir):
     _sign_in(client, "landlord2", "land-dev")
+    front_bytes = _image_bytes("JPEG")
+    back_bytes = _image_bytes("PNG")
     files = [
-        _upload("front.jpg", b"front-bytes", "image/jpeg"),
-        _upload("back.png", b"back-bytes", "image/png"),
+        _upload("front.jpg", front_bytes, "image/jpeg"),
+        _upload("back.png", back_bytes, "image/png"),
     ]
 
     response = client.post(
@@ -121,7 +135,7 @@ def test_uploaded_images_are_saved_and_recorded_on_listing(client, engine, isola
     assert created.security_deposit == 500
     assert created.utilities_included == "yes"
     assert created.amenities == "wifi,laundry,furnished"
-    assert created.contact_phone == "555-0199"
+    assert created.contact_phone == "+15555550199"
     assert created.contact_email == "landlord2@example.com"
     assert created.status == "pending"
 
@@ -130,7 +144,7 @@ def test_uploaded_images_are_saved_and_recorded_on_listing(client, engine, isola
     assert saved_names[0] != saved_names[1]
     for name, expected_bytes, expected_suffix in zip(
         saved_names,
-        [b"front-bytes", b"back-bytes"],
+        [front_bytes, back_bytes],
         [".jpg", ".png"],
     ):
         assert GENERATED_NAME_PATTERN.fullmatch(name)
@@ -153,14 +167,15 @@ def test_form_submission_reuses_existing_api_handler(monkeypatch, client, isolat
 
     response = client.post(
         "/landlord/listings/new",
-        data=VALID_FORM,
-        files=[_upload("unit.jpeg", b"unit-bytes", "image/jpeg")],
+        data={**VALID_FORM, "contact_phone": "1 (555). 555-0199"},
+        files=[_upload("unit.jpeg", _image_bytes("JPEG"), "image/jpeg")],
         follow_redirects=False,
     )
 
     assert response.status_code == 303
     assert captured["body"].title == "Garden Studio"
     assert captured["body"].amenities == "wifi,laundry,furnished"
+    assert captured["body"].contact_phone == "+15555550199"
     assert GENERATED_NAME_PATTERN.fullmatch(captured["body"].photos)
     assert captured["body"].photos.endswith(".jpeg")
     assert captured["user"].role == "landlord"
@@ -203,6 +218,37 @@ def test_images_larger_than_5mb_are_rejected(client, isolated_upload_dir):
     assert list(isolated_upload_dir.iterdir()) == []
 
 
+@pytest.mark.parametrize(
+    ("filename", "content", "content_type"),
+    [
+        ("not-an-image.jpg", b"not an image", "image/jpeg"),
+        ("wrong-extension.png", _image_bytes("JPEG"), "image/png"),
+        ("wrong-content-type.jpg", _image_bytes("JPEG"), "image/png"),
+    ],
+)
+def test_images_with_invalid_content_or_mismatched_type_are_rejected(
+    client,
+    isolated_upload_dir,
+    filename,
+    content,
+    content_type,
+):
+    _sign_in(client)
+
+    response = client.post(
+        "/landlord/listings/new",
+        data=VALID_FORM,
+        files=[_upload(filename, content, content_type)],
+    )
+
+    assert response.status_code == 422
+    assert (
+        "is not a valid image" in response.text
+        or "contents do not match its file type" in response.text
+    )
+    assert list(isolated_upload_dir.iterdir()) == []
+
+
 def test_backend_validation_errors_remove_uploaded_files(monkeypatch, client, isolated_upload_dir):
     _sign_in(client)
 
@@ -214,7 +260,7 @@ def test_backend_validation_errors_remove_uploaded_files(monkeypatch, client, is
     response = client.post(
         "/landlord/listings/new",
         data=VALID_FORM,
-        files=[_upload("front.jpg", b"front-bytes", "image/jpeg")],
+        files=[_upload("front.jpg", _image_bytes("JPEG"), "image/jpeg")],
     )
 
     assert response.status_code == 400
@@ -246,6 +292,73 @@ def test_invalid_price_and_email_are_rejected(client):
     assert response.status_code == 422
     assert "Monthly rent must be positive." in response.text
     assert "Enter a valid email address." in response.text
+
+
+def test_malformed_email_with_consecutive_dots_is_rejected(client):
+    _sign_in(client)
+
+    response = client.post(
+        "/landlord/listings/new",
+        data={**VALID_FORM, "contact_email": "first..last@example.com"},
+    )
+
+    assert response.status_code == 422
+    assert "Enter a valid email address." in response.text
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "error"),
+    [
+        ("property_type", "spaceship", "Select a valid property type."),
+        (
+            "utilities_included",
+            "sometimes",
+            "Select yes or no for utilities included.",
+        ),
+    ],
+)
+def test_manipulated_select_values_are_rejected(client, field, value, error):
+    _sign_in(client)
+
+    response = client.post(
+        "/landlord/listings/new",
+        data={**VALID_FORM, field: value},
+    )
+
+    assert response.status_code == 422
+    assert error in response.text
+
+
+def test_manipulated_amenity_is_reported_instead_of_silently_dropped(client):
+    _sign_in(client)
+
+    response = client.post(
+        "/landlord/listings/new",
+        data={**VALID_FORM, "amenities": ["wifi", "pool"]},
+    )
+
+    assert response.status_code == 422
+    assert "Select only amenities listed in the form." in response.text
+
+
+@pytest.mark.parametrize(
+    ("contact_phone", "error"),
+    [
+        ("1 (555) 01ab", "digits and common separators"),
+        ("01234567", "valid international phone number"),
+        ("123456", "digits and common separators"),
+    ],
+)
+def test_invalid_phone_numbers_are_rejected(client, contact_phone, error):
+    _sign_in(client)
+
+    response = client.post(
+        "/landlord/listings/new",
+        data={**VALID_FORM, "contact_phone": contact_phone},
+    )
+
+    assert response.status_code == 422
+    assert error in response.text
 
 
 def test_success_message_is_shown_after_redirect(client):

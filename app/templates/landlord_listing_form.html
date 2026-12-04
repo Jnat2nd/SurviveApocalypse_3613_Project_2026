@@ -114,6 +114,7 @@
               </div>
               {% endfor %}
             </div>
+            {{ field_error('amenities') }}
           </div>
         </div>
       </div>
@@ -125,7 +126,10 @@
             <div class="row g-3">
               <div class="col-md-6">
                 <label class="form-label" for="contact_phone">Contact Phone <span class="text-danger">*</span></label>
-                <input class="form-control{% if errors.get('contact_phone') %} is-invalid{% endif %}" type="tel" id="contact_phone" name="contact_phone" value="{{ values.contact_phone | e }}" placeholder="e.g. 555-0100" required>
+                <div class="input-group">
+                  <span class="input-group-text" aria-hidden="true">+</span>
+                  <input class="form-control{% if errors.get('contact_phone') %} is-invalid{% endif %}" type="tel" id="contact_phone" name="contact_phone" value="{{ values.contact_phone | e }}" pattern="^(?:[0-9\s.\-()]){7,20}$" inputmode="tel" title="Enter the number without +, e.g. 1 (555) 555-0199." placeholder="1 (555) 555-0199" required>
+                </div>
                 {{ field_error('contact_phone') }}
               </div>
               <div class="col-md-6">
@@ -226,10 +230,28 @@
     }
 
     const email = form.elements['contact_email'];
-    if (email.value.trim() && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.value.trim())) {
+    const emailPattern = /^(?!.*\.\.)[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
+    if (email.value.trim() && !emailPattern.test(email.value.trim())) {
       setError('contact_email', 'Enter a valid email address.');
       if (!firstInvalid) {
         firstInvalid = email;
+      }
+    }
+
+    const phone = form.elements['contact_phone'];
+    const phoneValue = phone.value.trim();
+    const phonePattern = /^(?:[0-9\s.\-()]){7,20}$/;
+    const normalizedPhone = '+' + phoneValue.replace(/[\s().-]/g, '');
+    if (phoneValue && (
+      !phonePattern.test(phoneValue) ||
+      !/^\+[1-9]\d{6,14}$/.test(normalizedPhone)
+    )) {
+      setError(
+        'contact_phone',
+        'Enter a valid international phone number, such as +15555550199.'
+      );
+      if (!firstInvalid) {
+        firstInvalid = phone;
       }
     }
 

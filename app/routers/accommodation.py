@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.dependencies.auth import ApiAdminDep, ApiUserDep
 from app.services import housing_auth as auth
 from app.services import listings
+from app.services.listings import normalize_listing_amenities
+from app.utilities.phone import normalize_phone
 from app.utilities.security import create_access_token
 
 router = APIRouter(tags=["student-accommodation"])
@@ -24,13 +26,27 @@ class ListingBody(BaseModel):
     title: str
     description: str = ""
     area: str
-    property_type: str = ""
+    property_type: Literal[
+        "house", "apartment", "studio", "room", "townhouse", "other"
+    ] = "apartment"
     address: str = ""
     price: int
+    security_deposit: int = 0
+    utilities_included: Literal["yes", "no"] = "no"
     amenities: str | list[str] = ""
     contact_phone: str
     contact_email: str
     photos: str = ""
+
+    @field_validator("contact_phone")
+    @classmethod
+    def normalize_contact_phone(cls, value: str) -> str:
+        return normalize_phone(value)
+
+    @field_validator("amenities")
+    @classmethod
+    def validate_amenities(cls, value: str | list[str]) -> str:
+        return normalize_listing_amenities(value)
 
 
 class TransitionBody(BaseModel):

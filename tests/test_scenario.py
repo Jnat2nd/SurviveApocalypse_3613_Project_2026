@@ -281,7 +281,7 @@ def test_admin_filter_accepts_approved_and_legacy_verified():
             "area": "st_augustine",
             "price": 2500,
             "amenities": "wifi",
-            "contact_phone": "555-0199",
+            "contact_phone": "+15555550199",
             "contact_email": "landlord@example.com",
             "photos": "",
         },
