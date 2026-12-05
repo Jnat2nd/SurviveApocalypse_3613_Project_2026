@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-import requests
+import httpx
 
 from app.services import notifications as notifications_service
 
@@ -35,38 +35,6 @@ def test_notification_preferences_are_private_and_persist(api):
         headers=student_headers,
     ).json()["messages"] is False
     assert api.client.get("/api/notifications/preferences").status_code == 401
-
-
-def test_push_subscriptions_are_owned_by_the_authenticated_user(api):
-    subscription = {
-        "endpoint": "https://push.example.test/subscription/one",
-        "keys": {"p256dh": "public-key", "auth": "auth-secret"},
-    }
-    student_headers = api.headers_for("student")
-    response = api.client.post(
-        "/api/notifications/subscriptions",
-        json=subscription,
-        headers=student_headers,
-    )
-    assert response.status_code == 201
-
-    other_user = api.client.request(
-        "DELETE",
-        "/api/notifications/subscriptions",
-        json=subscription,
-        headers=api.headers_for("landlord"),
-    )
-    assert other_user.status_code == 200
-    assert other_user.json()["removed"] is False
-
-    removed = api.client.request(
-        "DELETE",
-        "/api/notifications/subscriptions",
-        json=subscription,
-        headers=student_headers,
-    )
-    assert removed.status_code == 200
-    assert removed.json()["removed"] is True
 
 
 def test_listing_and_message_events_create_role_specific_notifications(api):
@@ -158,44 +126,123 @@ def test_support_requests_are_available_to_admins_only(api):
     ).json() == {"ok": True}
 
 
-def test_push_transport_failure_does_not_break_chat_message(api, monkeypatch):
+def _configured_settings():
+    return SimpleNamespace(
+        onesignal_app_id="app-id",
+        onesignal_rest_api_key="rest-key",
+        app_base_url="https://example.test",
+    )
+
+
+def _open_listing(api):
     listing = api.submit("Push transport test")
     admin_headers = api.headers_for("admin")
     landlord_headers = api.headers_for("landlord")
-    student_headers = api.headers_for("student")
     assert api.transition(listing["id"], "verify", admin_headers).status_code == 200
     assert api.transition(listing["id"], "activate", landlord_headers).status_code == 200
+    return listing
 
-    subscription = {
-        "endpoint": "https://push.example.test/subscription/failure",
-        "keys": {"p256dh": "public-key", "auth": "auth-secret"},
-    }
-    assert api.client.post(
-        "/api/notifications/subscriptions",
-        json=subscription,
-        headers=landlord_headers,
-    ).status_code == 201
 
-    def fail_delivery(**_kwargs):
-        raise requests.ConnectionError("push endpoint unavailable")
+def test_push_transport_failure_does_not_break_chat_message(api, monkeypatch):
+    listing = _open_listing(api)
+
+    def fail_delivery(*_args, **_kwargs):
+        raise httpx.ConnectError("onesignal unavailable")
+
+    monkeypatch.setattr(notifications_service, "get_settings", _configured_settings)
+    monkeypatch.setattr(notifications_service.httpx, "post", fail_delivery)
+
+    response = api.client.post(
+        "/api/conversations",
+        json={"listing_id": listing["id"], "body": "Is it available?"},
+        headers=api.headers_for("student"),
+    )
+    assert response.status_code == 201
+
+
+def test_message_is_delivered_through_onesignal_by_external_id(api, monkeypatch):
+    listing = _open_listing(api)
+    calls = []
+
+    def fake_post(url, **kwargs):
+        calls.append((url, kwargs))
+        return httpx.Response(
+            200,
+            json={"id": "onesignal-notification-id"},
+            request=httpx.Request("POST", url),
+        )
+
+    monkeypatch.setattr(notifications_service, "get_settings", _configured_settings)
+    monkeypatch.setattr(notifications_service.httpx, "post", fake_post)
+
+    response = api.client.post(
+        "/api/conversations",
+        json={"listing_id": listing["id"], "body": "Is it available?"},
+        headers=api.headers_for("student"),
+    )
+    assert response.status_code == 201
+
+    assert len(calls) == 1
+    url, kwargs = calls[0]
+    assert url.startswith("https://api.onesignal.com/notifications")
+    assert kwargs["headers"]["Authorization"] == "Key rest-key"
+    payload = kwargs["json"]
+    assert payload["app_id"] == "app-id"
+    assert payload["target_channel"] == "push"
+    recipient_id = int(payload["include_aliases"]["external_id"][0])
+    assert recipient_id == api.user_id("landlord@example.com", "land-dev")
+    assert payload["url"].startswith("https://example.test/app/messages/")
+    sent = notifications_service.list_notifications(recipient_id)
+    assert sent[0]["sent_at"] is not None
+
+
+def test_delivery_is_skipped_when_onesignal_is_not_configured(api, monkeypatch):
+    listing = _open_listing(api)
+
+    def unexpected_post(*_args, **_kwargs):
+        raise AssertionError("OneSignal must not be called without credentials")
 
     monkeypatch.setattr(
         notifications_service,
         "get_settings",
         lambda: SimpleNamespace(
-            vapid_public_key="public",
-            vapid_private_key="private",
-            vapid_subject="mailto:admin@example.com",
+            onesignal_app_id="", onesignal_rest_api_key="", app_base_url=""
         ),
     )
-    monkeypatch.setattr(notifications_service, "webpush", fail_delivery)
+    monkeypatch.setattr(notifications_service.httpx, "post", unexpected_post)
 
     response = api.client.post(
         "/api/conversations",
         json={"listing_id": listing["id"], "body": "Is it available?"},
-        headers=student_headers,
+        headers=api.headers_for("student"),
     )
     assert response.status_code == 201
+
+
+def test_authenticated_pages_load_the_onesignal_sdk(api, monkeypatch):
+    from app.routers import template_env
+
+    monkeypatch.setitem(template_env.globals, "onesignal_app_id", lambda: "app-id")
+    login = api.login("student@example.com", "stud-dev")
+    assert login.status_code == 200
+    user_id = login.json()["user"]["id"]
+    api.client.cookies.set("access_token", login.json()["access_token"])
+
+    page = api.client.get("/app/notifications")
+    assert page.status_code == 200
+    assert "OneSignalSDK.page.js" in page.text
+    assert f'OneSignal.login("{user_id}")' in page.text
+
+
+def test_onesignal_sdk_is_not_loaded_without_an_app_id(api, monkeypatch):
+    from app.routers import template_env
+
+    monkeypatch.setitem(template_env.globals, "onesignal_app_id", lambda: "")
+    login = api.login("student@example.com", "stud-dev")
+    api.client.cookies.set("access_token", login.json()["access_token"])
+    page = api.client.get("/app/notifications")
+    assert page.status_code == 200
+    assert "OneSignalSDK.page.js" not in page.text
 
 
 def test_service_worker_is_served_with_root_scope(client):

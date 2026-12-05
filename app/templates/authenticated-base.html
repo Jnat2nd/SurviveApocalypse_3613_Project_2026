@@ -16,7 +16,7 @@
       <a class="{{ 'is-active' if request.url.path == '/landlord/listings/new' }}" href="{{ url_for('landlord_listing_new_view') }}">New listing</a>
       {% endif %}
       <a href="/docs">API docs</a>
-      <a href="{{ url_for('logout') }}">Sign out</a>
+      <a href="{{ url_for('logout') }}" data-signout>Sign out</a>
       <span class="app-user">{{ user.username }}</span>
     </nav>
   </header>
@@ -27,5 +27,6 @@
     {% block subpage_content %}{% endblock %}
   </main>
 </div>
+{% include "_onesignal.html" %}
 {% block subpage_scripts %}{% endblock %}
 {% endblock %}

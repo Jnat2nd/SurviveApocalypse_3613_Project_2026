@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import json
 import logging
+import os
 from datetime import datetime, timezone
 
-import requests
-from pywebpush import WebPushException, webpush
+import httpx
 from sqlmodel import Session, select
 
 from app.config import get_settings
@@ -17,12 +16,13 @@ from app.models.listing import Listing
 from app.models.notification import (
     Notification,
     NotificationPreference,
-    PushSubscription,
     SupportRequest,
 )
 from app.models.user import User
 
 logger = logging.getLogger(__name__)
+
+ONESIGNAL_API_URL = "https://api.onesignal.com/notifications?c=push"
 
 _PREFERENCE_FIELDS = {
     "messages": "messages",
@@ -68,48 +68,6 @@ def update_preferences(user_id: int, values: dict[str, bool]) -> dict[str, bool]
             field: bool(getattr(preference, field))
             for field in _PREFERENCE_FIELDS
         }
-
-
-def save_subscription(
-    user_id: int,
-    endpoint: str,
-    p256dh: str,
-    auth: str,
-) -> None:
-    with Session(engine) as session:
-        subscription = session.exec(
-            select(PushSubscription).where(PushSubscription.endpoint == endpoint)
-        ).first()
-        if subscription is None:
-            subscription = PushSubscription(
-                user_id=user_id,
-                endpoint=endpoint,
-                p256dh=p256dh,
-                auth=auth,
-                created_at=_now(),
-            )
-        else:
-            subscription.user_id = user_id
-            subscription.p256dh = p256dh
-            subscription.auth = auth
-            subscription.created_at = _now()
-        session.add(subscription)
-        session.commit()
-
-
-def remove_subscription(user_id: int, endpoint: str) -> bool:
-    with Session(engine) as session:
-        subscription = session.exec(
-            select(PushSubscription).where(
-                PushSubscription.user_id == user_id,
-                PushSubscription.endpoint == endpoint,
-            )
-        ).first()
-        if subscription is None:
-            return False
-        session.delete(subscription)
-        session.commit()
-        return True
 
 
 def list_notifications(user_id: int) -> list[dict[str, object]]:
@@ -167,64 +125,75 @@ def resolve_support_request(request_id: int) -> bool:
         return True
 
 
+def _absolute_url(path: str) -> str | None:
+    """OneSignal needs an absolute click-through URL."""
+    base = (get_settings().app_base_url or os.environ.get("RENDER_EXTERNAL_URL", ""))
+    base = base.strip().rstrip("/")
+    if not base:
+        return None
+    return f"{base}/{path.lstrip('/')}"
+
+
 def _deliver(notification_id: int) -> None:
+    """Send one stored notification to the user's devices through OneSignal.
+
+    Devices are addressed by ``external_id`` (the app's user id), which the
+    browser sets with ``OneSignal.login()``. Failures are logged and never
+    raised, so a push outage cannot break the request that triggered it.
+    """
     settings = get_settings()
+    if not settings.onesignal_app_id or not settings.onesignal_rest_api_key:
+        logger.warning(
+            "Notification %s was recorded but OneSignal is not configured",
+            notification_id,
+        )
+        return
     with Session(engine) as session:
         notification = session.get(Notification, notification_id)
         if notification is None:
             return
-        subscriptions = session.exec(
-            select(PushSubscription).where(
-                PushSubscription.user_id == notification.user_id
+        payload: dict[str, object] = {
+            "app_id": settings.onesignal_app_id,
+            "target_channel": "push",
+            "include_aliases": {"external_id": [str(notification.user_id)]},
+            "headings": {"en": notification.title},
+            "contents": {"en": notification.body},
+            "data": {"url": notification.url},
+        }
+        click_url = _absolute_url(notification.url)
+        if click_url:
+            payload["url"] = click_url
+        try:
+            response = httpx.post(
+                ONESIGNAL_API_URL,
+                json=payload,
+                headers={
+                    "Authorization": f"Key {settings.onesignal_rest_api_key}",
+                    "Accept": "application/json",
+                },
+                timeout=5,
             )
-        ).all()
-        if not subscriptions:
-            return
-        if not settings.vapid_public_key or not settings.vapid_private_key:
-            logger.warning(
-                "Push notification %s was recorded but VAPID keys are not configured",
+            response.raise_for_status()
+            result = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.error(
+                "OneSignal delivery failed for notification %s: %s",
                 notification_id,
+                exc,
             )
             return
-        payload = json.dumps(
-            {
-                "title": notification.title,
-                "body": notification.body,
-                "url": notification.url,
-            }
-        )
-        delivered = False
-        for subscription in subscriptions:
-            try:
-                webpush(
-                    subscription_info={
-                        "endpoint": subscription.endpoint,
-                        "keys": {
-                            "p256dh": subscription.p256dh,
-                            "auth": subscription.auth,
-                        },
-                    },
-                    data=payload,
-                    vapid_private_key=settings.vapid_private_key,
-                    vapid_claims={"sub": settings.vapid_subject},
-                    timeout=5,
-                )
-                delivered = True
-            except (WebPushException, requests.RequestException) as exc:
-                response = getattr(exc, "response", None)
-                status_code = response.status_code if response is not None else None
-                logger.error(
-                    "Push delivery failed for notification %s (HTTP %s): %s",
-                    notification_id,
-                    status_code or "unknown",
-                    exc,
-                )
-                if status_code in {404, 410}:
-                    session.delete(subscription)
-        if delivered:
+        # OneSignal answers 200 with an empty id when the user has no
+        # subscribed device; that is not an error, just nothing to deliver.
+        if result.get("id"):
             notification.sent_at = _now()
             session.add(notification)
-        session.commit()
+            session.commit()
+        else:
+            logger.info(
+                "OneSignal had no subscribed device for notification %s: %s",
+                notification_id,
+                result.get("errors"),
+            )
 
 
 def _notify_user(

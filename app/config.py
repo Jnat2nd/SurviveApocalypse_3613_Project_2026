@@ -107,9 +107,10 @@ class Settings(BaseSettings):
     db_additional_overflow: int = 10
     db_pool_timeout: int = 10
     db_pool_recycle: int = 10
-    vapid_public_key: str = ""
-    vapid_private_key: str = ""
-    vapid_subject: str = "mailto:admin@example.com"
+    onesignal_app_id: str = ""
+    onesignal_rest_api_key: str = ""
+    # Public https URL of this site (used to build click-through links).
+    app_base_url: str = ""
 
     @field_validator("app_port", mode="before")
     @classmethod

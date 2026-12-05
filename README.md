@@ -50,9 +50,9 @@ Conversation deletion is participant-specific: it hides the conversation and its
 
 Signed-in users can manage notification categories and browser subscriptions from **Notifications**. Chat messages notify the other participant, listing submissions notify admins, listing review decisions notify landlords, and support requests notify admins. Support requests are available in the admin **Support requests** inbox.
 
-The app uses the Web Push protocol and requires HTTPS (localhost is allowed for development). Configure `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` in the deployment environment. `VAPID_PRIVATE_KEY` may be a PEM value or a path to a PEM file. The generated local private key is stored in the ignored `.vapid_private.pem`; never commit or share it. The public key may be shared with clients. Configure an independent key pair for each environment.
+Push delivery uses [OneSignal](https://onesignal.com). Create a OneSignal app (Web Push), then set `ONESIGNAL_APP_ID`, `ONESIGNAL_REST_API_KEY` and `APP_BASE_URL` (the public https URL of the site) in the deployment environment. The REST API key is a secret: never commit it. Use a separate OneSignal app for each environment (localhost is allowed for development). Browsers are linked to users with `OneSignal.login(<user id>)` on every signed-in page, and the server targets users by that external id.
 
-The API exposes `/api/notifications/preferences`, `/api/notifications/subscriptions`, `/api/notifications/public-key`, and `/api/notifications` for user settings, browser registration, and notification history. Push delivery runs after the main response so push service latency does not block the originating operation.
+The API exposes `/api/notifications/preferences` and `/api/notifications` for user settings and notification history; browser registration is handled by the OneSignal SDK. Push delivery runs after the main response so push service latency does not block the originating operation.
 
 ## Student brief
 

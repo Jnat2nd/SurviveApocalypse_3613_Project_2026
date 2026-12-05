@@ -9,7 +9,6 @@ from app.models.message import Message
 from app.models.notification import (
     Notification,
     NotificationPreference,
-    PushSubscription,
     SupportRequest,
 )
 from app.models.user import User
@@ -21,7 +20,6 @@ __all__ = [
     "Message",
     "Notification",
     "NotificationPreference",
-    "PushSubscription",
     "SupportRequest",
     "User",
 ]
