@@ -1,10 +1,12 @@
-import re
 import uuid
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
 from fastapi import BackgroundTasks, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
+from PIL import Image, UnidentifiedImageError
+from pydantic import EmailStr, TypeAdapter, ValidationError
 from starlette.datastructures import FormData, UploadFile
 
 from app.dependencies.auth import get_current_user
@@ -15,6 +17,7 @@ from app.routers import accommodation
 from app.services import listings as listing_service
 from app.services import notifications
 from app.utilities.flash import flash
+from app.utilities.phone import normalize_phone
 
 from . import router, templates
 
@@ -30,6 +33,17 @@ UPLOAD_DIR = Path("app/static/img")
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 ALLOWED_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
 ALLOWED_IMAGE_CONTENT_TYPES = {"image/jpeg", "image/jpg", "image/png", "image/webp"}
+IMAGE_FORMATS = {
+    ".jpg": "JPEG",
+    ".jpeg": "JPEG",
+    ".png": "PNG",
+    ".webp": "WEBP",
+}
+IMAGE_CONTENT_TYPES = {
+    "JPEG": {"image/jpeg", "image/jpg"},
+    "PNG": {"image/png"},
+    "WEBP": {"image/webp"},
+}
 
 DEFAULT_VALUES = {
     "title": "",
@@ -45,7 +59,7 @@ DEFAULT_VALUES = {
     "photos": "",
 }
 
-EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+EMAIL_ADAPTER = TypeAdapter(EmailStr)
 
 
 async def _landlord_or_redirect(
@@ -116,8 +130,29 @@ def _validate(values: dict[str, Any]) -> tuple[dict[str, str], int, int]:
                 errors["security_deposit"] = "Security deposit cannot be negative."
 
     email = values["contact_email"]
-    if email and not EMAIL_PATTERN.fullmatch(email):
-        errors["contact_email"] = "Enter a valid email address."
+    if email:
+        try:
+            values["contact_email"] = str(EMAIL_ADAPTER.validate_python(email))
+        except ValidationError:
+            errors["contact_email"] = "Enter a valid email address."
+
+    phone = values["contact_phone"]
+    if phone:
+        try:
+            values["contact_phone"] = normalize_phone(phone).removeprefix("+")
+        except ValueError as exc:
+            errors["contact_phone"] = str(exc)
+
+    if values["property_type"] not in PROPERTY_TYPES:
+        errors["property_type"] = "Select a valid property type."
+    if values["utilities_included"] not in {"yes", "no"}:
+        errors["utilities_included"] = "Select yes or no for utilities included."
+
+    invalid_amenities = [
+        amenity for amenity in values["amenities"] if amenity not in VALID_AMENITIES
+    ]
+    if invalid_amenities:
+        errors["amenities"] = "Select only amenities listed in the form."
 
     return errors, price, deposit
 
@@ -152,6 +187,32 @@ async def _read_images(
         await upload.close()
         if len(content) > MAX_IMAGE_BYTES:
             errors["photos"] = f"{upload.filename} is larger than 5MB."
+            continue
+
+        try:
+            with Image.open(BytesIO(content)) as image:
+                image_format = image.format
+                image.verify()
+        except (
+            Image.DecompressionBombError,
+            OSError,
+            UnidentifiedImageError,
+            ValueError,
+        ):
+            errors["photos"] = f"{upload.filename} is not a valid image."
+            continue
+
+        content_type = (upload.content_type or "").lower()
+        if (
+            image_format != IMAGE_FORMATS[suffix]
+            or (
+                content_type
+                and content_type not in IMAGE_CONTENT_TYPES[image_format]
+            )
+        ):
+            errors["photos"] = (
+                f"{upload.filename} contents do not match its file type."
+            )
             continue
         prepared.append((suffix, content))
 
@@ -268,7 +329,7 @@ async def landlord_listing_new_action(
         price=price,
         security_deposit=deposit,
         utilities_included=values["utilities_included"],
-        amenities=",".join(amenity for amenity in values["amenities"] if amenity in VALID_AMENITIES),
+        amenities=",".join(values["amenities"]),
         contact_phone=values["contact_phone"],
         contact_email=values["contact_email"],
         photos=",".join(path.name for path in saved_images),
@@ -311,6 +372,9 @@ async def landlord_listings_view(request: Request, db: SessionDep):
             "user": user,
             "listings": result.get("listings", []),
             "error": None if result.get("ok") else result.get("error"),
+            "filters": {"status": "", "area": ""},
+            "status_options": listing_service.STATUS_OPTIONS,
+            "allowed_areas": listing_service.AREA_OPTIONS,
         },
     )
 
