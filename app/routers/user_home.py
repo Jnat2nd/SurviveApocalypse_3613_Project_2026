@@ -7,13 +7,14 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from app.dependencies.session import SessionDep
 from app.dependencies.auth import AuthDep, IsUserLoggedIn, get_current_user, is_admin
 from app.services import listings as listing_service
-from app.utilities.pagination import Pagination
-
 from . import router, templates
+from app.utilities.pagination import Pagination
 
 LISTING_IMAGE_DIR = Path("app/static/img")
 LISTING_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
 LISTINGS_PAGE_SIZE = 10
+LISTING_IMAGE_DIR = Path("app/static/img")
+LISTING_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
 AREA_OPTIONS = listing_service.AREA_OPTIONS
 AREA_LABELS = listing_service.AREA_LABELS
 AMENITY_OPTIONS = [
