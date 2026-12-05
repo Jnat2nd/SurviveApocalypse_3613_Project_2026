@@ -80,7 +80,151 @@ def test_student_and_landlord_exchange_listing_messages(api):
         "Is the room available?",
         "Yes, it is available.",
     ]
+
     assert messages[-1]["read_at"] is not None
+
+    assert "Delete for me" in chat_page.text
+    assert "Delete for everyone" in chat_page.text
+    assert (
+        f"/app/messages/{conversation_id}/messages/{messages[0]['id']}/delete"
+        in chat_page.text
+    )
+    assert (
+        f"/app/messages/{conversation_id}/messages/{messages[1]['id']}/delete"
+        not in chat_page.text
+    )
+    assert messages[-1]["read_at"] is not None
+
+
+def test_sender_can_delete_a_message_for_themselves_only(api):
+    listing = _active_listing(api)
+    started = api.client.post(
+        "/api/conversations",
+        json={"listing_id": listing["id"], "body": "Keep this for the recipient"},
+        headers=api.headers_for("student"),
+    )
+    conversation_id = started.json()["conversation_id"]
+    message_id = started.json()["message_id"]
+    student_id = api.user_id("student@example.com", "stud-dev")
+    landlord_id = api.user_id("landlord@example.com", "land-dev")
+
+    unauthorized = messaging_service.delete_message(
+        landlord_id, conversation_id, message_id, "everyone"
+    )
+    assert unauthorized["code"] == "not_found"
+
+    deleted = messaging_service.delete_message(
+        student_id, conversation_id, message_id, "me"
+    )
+    assert deleted == {"ok": True}
+    assert messaging_service.get_conversation(student_id, conversation_id)["messages"] == []
+    recipient_messages = messaging_service.get_conversation(
+        landlord_id, conversation_id
+    )["messages"]
+    assert [message["body"] for message in recipient_messages] == [
+        "Keep this for the recipient"
+    ]
+    assert messaging_service.list_conversations(student_id)[0]["last_message"] == ""
+    assert messaging_service.list_conversations(landlord_id)[0]["last_message"] == (
+        "Keep this for the recipient"
+    )
+
+
+def test_sender_can_delete_a_message_for_everyone_through_the_web_route(api):
+    listing = _active_listing(api)
+    started = api.client.post(
+        "/api/conversations",
+        json={"listing_id": listing["id"], "body": "Remove this for both users"},
+        headers=api.headers_for("student"),
+    )
+    conversation_id = started.json()["conversation_id"]
+    message_id = started.json()["message_id"]
+    student_login = api.login("student@example.com", "stud-dev")
+    api.client.cookies.set("access_token", student_login.json()["access_token"])
+
+    deleted = api.client.post(
+        f"/app/messages/{conversation_id}/messages/{message_id}/delete",
+        data={"scope": "everyone"},
+    )
+
+    assert deleted.status_code == 200
+    assert deleted.json() == {"ok": True}
+    student_id = api.user_id("student@example.com", "stud-dev")
+    landlord_id = api.user_id("landlord@example.com", "land-dev")
+    assert messaging_service.get_conversation(student_id, conversation_id)["messages"] == []
+    assert messaging_service.get_conversation(landlord_id, conversation_id)["messages"] == []
+
+
+def test_delete_for_everyone_removes_message_attachment(api, tmp_path, monkeypatch):
+    monkeypatch.setattr(messaging_service, "MESSAGES_UPLOAD_DIR", tmp_path)
+    listing = _active_listing(api)
+    started = api.client.post(
+        "/api/conversations",
+        json={"listing_id": listing["id"], "body": "Initial message"},
+        headers=api.headers_for("student"),
+    )
+    conversation_id = started.json()["conversation_id"]
+    student_id = api.user_id("student@example.com", "stud-dev")
+    landlord_id = api.user_id("landlord@example.com", "land-dev")
+    attachment_message = messaging_service.send_message(
+        student_id,
+        conversation_id,
+        "",
+        attachment=(
+            "voice-note.webm",
+            "audio/webm",
+            b"\x1a\x45\xdf\xa3voice-note-audio",
+        ),
+    )
+    attachment_path = next(tmp_path.iterdir())
+
+    deleted = messaging_service.delete_message(
+        student_id,
+        conversation_id,
+        attachment_message["message_id"],
+        "everyone",
+    )
+
+    assert deleted == {"ok": True}
+    assert not attachment_path.exists()
+    assert messaging_service.get_attachment(
+        landlord_id, attachment_message["message_id"]
+    ) is None
+    student_messages = messaging_service.get_conversation(
+        student_id, conversation_id
+    )["messages"]
+    assert len(student_messages) == 1
+    assert student_messages[0]["body"] == "Initial message"
+    landlord_messages = messaging_service.get_conversation(
+        landlord_id, conversation_id
+    )["messages"]
+    assert len(landlord_messages) == 1
+    assert landlord_messages[0]["body"] == "Initial message"
+
+
+def test_live_thread_updates_are_rendered_for_participants_only(api):
+    listing = _active_listing(api)
+    started = api.client.post(
+        "/api/conversations",
+        json={"listing_id": listing["id"], "body": "A message for live updates"},
+        headers=api.headers_for("student"),
+    )
+    assert started.status_code == 201
+    conversation_id = started.json()["conversation_id"]
+    message_id = started.json()["message_id"]
+
+    landlord_login = api.login("landlord@example.com", "land-dev")
+    api.client.cookies.set("access_token", landlord_login.json()["access_token"])
+    updates = api.client.get(f"/app/messages/{conversation_id}/updates")
+
+    assert updates.status_code == 200
+    assert f'data-message-id="{message_id}"' in updates.text
+    assert "A message for live updates" in updates.text
+
+    outsider_login = api.login("landlord2@example.com", "land-dev")
+    api.client.cookies.set("access_token", outsider_login.json()["access_token"])
+    outsider_updates = api.client.get(f"/app/messages/{conversation_id}/updates")
+    assert outsider_updates.status_code == 404
 
 
 def test_conversation_access_is_limited_to_participants(api):
@@ -583,6 +727,8 @@ def test_existing_conversation_message_table_gets_new_columns(monkeypatch):
         }
         assert {
             "delivered_at",
+            "deleted_for_sender_at",
+            "deleted_for_everyone_at",
             "attachment_path",
             "attachment_name",
             "attachment_content_type",

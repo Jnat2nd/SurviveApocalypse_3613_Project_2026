@@ -1161,6 +1161,19 @@ table.cfg th {
   border-bottom: 1px solid #edecf3;
 }
 
+.chat-header-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.chat-live-status {
+  color: var(--brand-muted);
+  font-size: 0.68rem;
+  white-space: nowrap;
+}
+
 .chat-person {
   min-width: 0;
   justify-content: flex-start;
@@ -1227,6 +1240,43 @@ table.cfg th {
   overscroll-behavior: contain;
   scrollbar-color: #d7d6e5 transparent;
   scrollbar-width: thin;
+}
+
+.chat-message-context-menu {
+  position: fixed;
+  z-index: 20;
+  display: flex;
+  min-width: 11rem;
+  flex-direction: column;
+  padding: 0.35rem;
+  background: #fff;
+  border: 1px solid #e8e7ef;
+  border-radius: 0.7rem;
+  box-shadow: 0 0.5rem 1.5rem rgb(29 30 55 / 18%);
+}
+
+.chat-message-context-menu[hidden] {
+  display: none;
+}
+
+.chat-message-context-menu button {
+  padding: 0.6rem 0.75rem;
+  color: var(--brand-ink);
+  background: transparent;
+  border: 0;
+  border-radius: 0.45rem;
+  font: inherit;
+  text-align: left;
+}
+
+.chat-message-context-menu button:hover,
+.chat-message-context-menu button:focus-visible {
+  background: var(--brand-surface);
+  outline: none;
+}
+
+.chat-message-context-menu button[data-delete-scope="everyone"] {
+  color: #aa263b;
 }
 
 .chat-day-divider {

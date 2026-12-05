@@ -54,6 +54,15 @@ def _is_deleted_for(conversation: Conversation, user_id: int) -> bool:
     return True
 
 
+def _message_visible_to(message: ConversationMessage, user_id: int) -> bool:
+    return (
+        message.deleted_for_everyone_at is None
+        and not (
+            message.sender_id == user_id
+            and message.deleted_for_sender_at is not None
+        )
+    )
+
 def _set_deleted_for(conversation: Conversation, user_id: int) -> bool:
     if user_id == conversation.participant_one_id:
         conversation.participant_one_deleted_at = _now()
@@ -419,6 +428,11 @@ def list_conversations(user_id: int) -> list[dict[str, Any]]:
                 .where(ConversationMessage.conversation_id == conversation.id)
                 .order_by(ConversationMessage.created_at.desc(), ConversationMessage.id.desc())
             ).all()
+            messages = [
+                message for message in messages
+                if _message_visible_to(message, user_id)
+            ]
+
             delivered_at = _now()
             for message in messages:
                 if message.sender_id != user_id and message.delivered_at is None:
@@ -481,6 +495,10 @@ def get_conversation(user_id: int, conversation_id: int) -> dict[str, Any] | Non
             .where(ConversationMessage.conversation_id == conversation.id)
             .order_by(ConversationMessage.created_at, ConversationMessage.id)
         ).all()
+        messages = [
+            message for message in messages
+            if _message_visible_to(message, user_id)
+        ]
         read_at = _now()
         changed = False
         for message in messages:
@@ -623,6 +641,60 @@ def delete_conversation(user_id: int, conversation_id: int) -> bool:
         return True
 
 
+def delete_message(
+    user_id: int,
+    conversation_id: int,
+    message_id: int,
+    scope: str,
+) -> dict[str, Any]:
+    if scope not in {"me", "everyone"}:
+        return {
+            "ok": False,
+            "code": "invalid_scope",
+            "error": "scope must be 'me' or 'everyone'",
+        }
+
+    attachment_path = None
+    with Session(engine) as session:
+        message = session.get(ConversationMessage, message_id)
+        conversation = session.get(Conversation, conversation_id)
+        if (
+            message is None
+            or conversation is None
+            or message.conversation_id != conversation_id
+            or user_id not in {
+                conversation.participant_one_id,
+                conversation.participant_two_id,
+            }
+            or _is_deleted_for(conversation, user_id)
+            or message.sender_id != user_id
+            or not _message_visible_to(message, user_id)
+        ):
+            return {
+                "ok": False,
+                "code": "not_found",
+                "error": "message not found",
+            }
+
+        if scope == "me":
+            message.deleted_for_sender_at = _now()
+        else:
+            attachment_path = message.attachment_path
+            message.deleted_for_everyone_at = _now()
+            message.body = ""
+            message.attachment_path = None
+            message.attachment_name = None
+            message.attachment_content_type = None
+            message.attachment_size = None
+        session.add(message)
+        session.commit()
+
+    if attachment_path is not None:
+        stored_name = Path(attachment_path).name
+        (MESSAGES_UPLOAD_DIR / stored_name).unlink(missing_ok=True)
+    return {"ok": True}
+
+
 def get_attachment(
     user_id: int,
     message_id: int,
@@ -636,6 +708,9 @@ def get_attachment(
             conversation.participant_one_id,
             conversation.participant_two_id,
         } or _is_deleted_for(conversation, user_id):
+        } or _is_deleted_for(conversation, user_id) or not _message_visible_to(
+            message, user_id
+        ):
             return None
         stored_name = Path(message.attachment_path).name
         if stored_name != message.attachment_path:

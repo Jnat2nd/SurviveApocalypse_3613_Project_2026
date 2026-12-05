@@ -97,6 +97,7 @@
           </p>
         </div>
       </div>
+
       <a class="chat-header-action" href="{{ url_for('messages_inbox_view') }}" aria-label="Back to inbox">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m7 7-7-7 7-7"></path></svg>
         <span>Inbox</span>
@@ -169,6 +170,21 @@
         <p>Start the conversation about {% if conversation.listing_title %}{{ conversation.listing_title | e }}{% else %}your message{% endif %}.</p>
       </div>
       {% endif %}
+      <div class="chat-header-actions">
+        <span class="chat-live-status" id="chat-live-status" role="status" aria-live="polite">Connecting…</span>
+        <a class="chat-header-action" href="{{ url_for('messages_inbox_view') }}" aria-label="Back to inbox">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m7 7-7-7 7-7"></path></svg>
+          <span>Inbox</span>
+        </a>
+      </div>
+    </header>
+
+    {% include "_chat_history.html" %}
+
+    <div class="chat-message-context-menu" id="chat-message-context-menu"
+         role="menu" aria-label="Message options" hidden>
+      <button type="button" role="menuitem" data-delete-scope="me">Delete for me</button>
+      <button type="button" role="menuitem" data-delete-scope="everyone">Delete for everyone</button>
     </div>
 
     <form class="chat-composer" method="post" enctype="multipart/form-data" action="{{ url_for('send_message_action', conversation_id=conversation.id) }}">
@@ -256,9 +272,190 @@
       time.textContent = date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
     }
   });
+  const formatChatTimes = (root) => {
+    root.querySelectorAll("[data-chat-time]").forEach((time) => {
+      const date = new Date(time.dateTime);
+      if (!Number.isNaN(date.getTime())) {
+        time.textContent = date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      }
+    });
+  };
+  formatChatTimes(document);
 
   const chatHistory = document.getElementById("chat-history");
   if (chatHistory) chatHistory.scrollTop = chatHistory.scrollHeight;
+
+
+  const liveStatus = document.getElementById("chat-live-status");
+  if (chatHistory && liveStatus) {
+    let updateInProgress = false;
+    let updatePending = false;
+    let stopped = false;
+    let state = [...chatHistory.querySelectorAll(".chat-message")].map((message) => {
+      const status = message.querySelector("[data-message-status]");
+      return `${message.dataset.messageId}:${status?.className ?? ""}:${status?.textContent ?? ""}`;
+    }).join("|");
+
+    const updateConversation = async () => {
+      if (document.hidden || stopped) return;
+      if (updateInProgress) {
+        updatePending = true;
+        return;
+      }
+      updatePending = false;
+      updateInProgress = true;
+      try {
+        const response = await fetch(chatHistory.dataset.updatesUrl, {
+          headers: { Accept: "text/html" },
+          cache: "no-store",
+        });
+        if (response.status === 401 || response.status === 404) {
+          stopped = true;
+          liveStatus.textContent = response.status === 401
+            ? "Session expired"
+            : "Conversation unavailable";
+          return;
+        }
+        if (!response.ok) throw new Error(`Message update failed (${response.status})`);
+
+        const documentFragment = new DOMParser().parseFromString(
+          await response.text(),
+          "text/html",
+        );
+        const updatedHistory = documentFragment.getElementById("chat-history");
+        if (!updatedHistory) throw new Error("Message update response was missing chat history");
+
+        const updatedState = [...updatedHistory.querySelectorAll(".chat-message")].map((message) => {
+          const status = message.querySelector("[data-message-status]");
+          return `${message.dataset.messageId}:${status?.className ?? ""}:${status?.textContent ?? ""}`;
+        }).join("|");
+        if (updatedState !== state) {
+          const wasNearBottom = chatHistory.scrollHeight - chatHistory.scrollTop - chatHistory.clientHeight < 80;
+          const currentMessages = new Map(
+            [...chatHistory.querySelectorAll(".chat-message")].map((message) => [message.dataset.messageId, message]),
+          );
+          const updatedMessages = [...updatedHistory.querySelectorAll(".chat-message")];
+          const updatedIds = new Set(updatedMessages.map((message) => message.dataset.messageId));
+          const newMessages = updatedMessages.filter((message) => !currentMessages.has(message.dataset.messageId));
+          for (const [messageId, currentMessage] of currentMessages) {
+            if (!updatedIds.has(messageId)) currentMessage.remove();
+          }
+          if (newMessages.length) {
+            chatHistory.querySelector(".chat-empty-state")?.remove();
+            if (!chatHistory.querySelector(".chat-day-divider")) {
+              const divider = updatedHistory.querySelector(".chat-day-divider");
+              if (divider) chatHistory.append(divider.cloneNode(true));
+            }
+          } else if (!updatedMessages.length) {
+            chatHistory.querySelectorAll(".chat-message, .chat-day-divider").forEach((message) => message.remove());
+            const emptyState = updatedHistory.querySelector(".chat-empty-state");
+            if (emptyState && !chatHistory.querySelector(".chat-empty-state")) {
+              chatHistory.append(emptyState.cloneNode(true));
+            }
+          }
+          for (const updatedMessage of updatedMessages) {
+            const currentMessage = currentMessages.get(updatedMessage.dataset.messageId);
+            if (!currentMessage) {
+              chatHistory.append(updatedMessage.cloneNode(true));
+              continue;
+            }
+            const currentStatus = currentMessage.querySelector("[data-message-status]");
+            const updatedStatus = updatedMessage.querySelector("[data-message-status]");
+            if (currentStatus && updatedStatus) {
+              currentStatus.className = updatedStatus.className;
+              currentStatus.title = updatedStatus.title;
+              currentStatus.textContent = updatedStatus.textContent;
+            }
+          }
+          formatChatTimes(chatHistory);
+          state = updatedState;
+          if (wasNearBottom) chatHistory.scrollTop = chatHistory.scrollHeight;
+        }
+        liveStatus.textContent = "Live";
+      } catch (error) {
+        liveStatus.textContent = "Reconnecting…";
+        console.error("Could not refresh conversation messages.", error);
+      } finally {
+        updateInProgress = false;
+        if (updatePending && !document.hidden && !stopped) updateConversation();
+      }
+    };
+
+    const messageMenu = document.getElementById("chat-message-context-menu");
+    if (messageMenu) {
+      let selectedMessage;
+      const closeMessageMenu = () => {
+        messageMenu.hidden = true;
+        selectedMessage = undefined;
+      };
+      const openMessageMenu = (message, x, y) => {
+        selectedMessage = message;
+        messageMenu.hidden = false;
+        const bounds = messageMenu.getBoundingClientRect();
+        messageMenu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - bounds.width - 8))}px`;
+        messageMenu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - bounds.height - 8))}px`;
+        messageMenu.querySelector("button")?.focus();
+      };
+
+      chatHistory.addEventListener("contextmenu", (event) => {
+        const message = event.target.closest(".chat-message.is-own");
+        if (!message) {
+          closeMessageMenu();
+          return;
+        }
+        event.preventDefault();
+        openMessageMenu(message, event.clientX, event.clientY);
+      });
+      document.addEventListener("click", (event) => {
+        if (!messageMenu.contains(event.target)) closeMessageMenu();
+      });
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") closeMessageMenu();
+      });
+      messageMenu.addEventListener("click", async (event) => {
+        const button = event.target.closest("[data-delete-scope]");
+        if (!button || !selectedMessage) return;
+        const scope = button.dataset.deleteScope;
+        if (scope === "everyone" && !window.confirm("Delete this message for everyone? This cannot be undone.")) {
+          closeMessageMenu();
+          return;
+        }
+
+        const deleteUrl = selectedMessage.dataset.deleteUrl;
+        messageMenu.querySelectorAll("button").forEach((item) => {
+          item.disabled = true;
+        });
+        liveStatus.textContent = "Deleting…";
+        try {
+          const response = await fetch(deleteUrl, {
+            method: "POST",
+            headers: {
+              Accept: "application/json",
+              "Content-Type": "application/x-www-form-urlencoded",
+            },
+            body: new URLSearchParams({ scope }),
+          });
+          if (!response.ok) throw new Error(`Message deletion failed (${response.status})`);
+          closeMessageMenu();
+          await updateConversation();
+        } catch (error) {
+          liveStatus.textContent = "Could not delete message";
+          console.error("Could not delete chat message.", error);
+          closeMessageMenu();
+        } finally {
+          messageMenu.querySelectorAll("button").forEach((item) => {
+            item.disabled = false;
+          });
+        }
+      });
+    }
+
+    window.setInterval(updateConversation, 5000);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) updateConversation();
+    });
+    updateConversation();
+  }
 
   const messageInput = document.getElementById("reply-message");
   const emojiToggle = document.querySelector(".chat-emoji-toggle");

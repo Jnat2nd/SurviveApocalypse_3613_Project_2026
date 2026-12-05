@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, field_validator
 from app.dependencies.auth import ApiAdminDep, ApiUserDep
 from app.services import housing_auth as auth
 from app.services import listings, messaging, notifications
+from app.services import listings, messaging
 from app.services.listings import normalize_listing_amenities
 from app.utilities.phone import normalize_phone
 from app.utilities.security import create_access_token
