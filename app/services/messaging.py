@@ -63,7 +63,6 @@ def _message_visible_to(message: ConversationMessage, user_id: int) -> bool:
         )
     )
 
-
 def _set_deleted_for(conversation: Conversation, user_id: int) -> bool:
     if user_id == conversation.participant_one_id:
         conversation.participant_one_deleted_at = _now()
@@ -433,6 +432,7 @@ def list_conversations(user_id: int) -> list[dict[str, Any]]:
                 message for message in messages
                 if _message_visible_to(message, user_id)
             ]
+
             delivered_at = _now()
             for message in messages:
                 if message.sender_id != user_id and message.delivered_at is None:
@@ -707,6 +707,7 @@ def get_attachment(
         if conversation is None or user_id not in {
             conversation.participant_one_id,
             conversation.participant_two_id,
+        } or _is_deleted_for(conversation, user_id):
         } or _is_deleted_for(conversation, user_id) or not _message_visible_to(
             message, user_id
         ):

@@ -46,6 +46,14 @@ Chat messages support sent, delivered, and read receipts. A message is marked de
 
 Conversation deletion is participant-specific: it hides the conversation and its history only from the person who deleted it. If the other participant sends a later message, a new thread is created for that message. Listing conversations are only reopened for a student while the listing is still available for messaging.
 
+## Browser push notifications
+
+Signed-in users can manage notification categories and browser subscriptions from **Notifications**. Chat messages notify the other participant, listing submissions notify admins, listing review decisions notify landlords, and support requests notify admins. Support requests are available in the admin **Support requests** inbox.
+
+Push delivery uses [OneSignal](https://onesignal.com). Create a OneSignal app (Web Push), then set `ONESIGNAL_APP_ID`, `ONESIGNAL_REST_API_KEY` and `APP_BASE_URL` (the public https URL of the site) in the deployment environment. The REST API key is a secret: never commit it. Use a separate OneSignal app for each environment (localhost is allowed for development). Browsers are linked to users with `OneSignal.login(<user id>)` on every signed-in page, and the server targets users by that external id.
+
+The API exposes `/api/notifications/preferences` and `/api/notifications` for user settings and notification history; browser registration is handled by the OneSignal SDK. Push delivery runs after the main response so push service latency does not block the originating operation.
+
 ## Student brief
 
 See [`ASSIGNMENT.md`](ASSIGNMENT.md) and [`docs/ACCEPTANCE.md`](docs/ACCEPTANCE.md).

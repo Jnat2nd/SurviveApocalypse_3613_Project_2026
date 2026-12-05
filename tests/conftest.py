@@ -19,6 +19,7 @@ from app.main import app
 from app.seed import seed
 from app.services import housing_auth, listings
 from app.services import messaging as messaging_service
+from app.services import notifications as notifications_service
 
 TEST_ENGINE = create_engine(
     "sqlite://",
@@ -31,6 +32,7 @@ seed_module.engine = TEST_ENGINE
 housing_auth.engine = TEST_ENGINE
 listings.engine = TEST_ENGINE
 messaging_service.engine = TEST_ENGINE
+notifications_service.engine = TEST_ENGINE
 
 
 SEED_ACCOUNTS = {

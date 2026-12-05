@@ -97,6 +97,79 @@
           </p>
         </div>
       </div>
+
+      <a class="chat-header-action" href="{{ url_for('messages_inbox_view') }}" aria-label="Back to inbox">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m7 7-7-7 7-7"></path></svg>
+        <span>Inbox</span>
+      </a>
+    </header>
+
+    <div class="chat-history" id="chat-history" aria-live="polite">
+      {% if conversation.messages %}
+      <div class="chat-day-divider"><span>Conversation</span></div>
+      {% for message in conversation.messages %}
+      <article class="chat-message {% if message.sender_id == user.id %}is-own{% else %}is-theirs{% endif %}">
+        {% if message.sender_id != user.id %}
+        <span class="conversation-avatar chat-message-avatar" aria-hidden="true">{{ conversation.other_user_label[:1] | upper | e }}</span>
+        {% endif %}
+        <div class="chat-message-content">
+          {% if message.sender_id != user.id %}
+          <span class="chat-sender">{{ conversation.other_user_label | e }}</span>
+          {% endif %}
+          <div class="chat-bubble">
+            {% if message.body %}
+            <p>{{ message.body | e }}</p>
+            {% endif %}
+            {% if message.attachment_url %}
+            <div class="chat-attachment">
+              {% if message.attachment_content_type.startswith("image/") %}
+              <a href="{{ message.attachment_url }}" target="_blank" rel="noopener">
+                <img src="{{ message.attachment_url }}" alt="{{ message.attachment_name | e }}" loading="lazy">
+              </a>
+              {% elif message.attachment_content_type.startswith("video/") %}
+              <video controls preload="metadata">
+                <source src="{{ message.attachment_url }}" type="{{ message.attachment_content_type | e }}">
+                Your browser does not support video playback.
+              </video>
+              {% elif message.attachment_content_type.startswith("audio/") %}
+              <audio controls preload="metadata">
+                <source src="{{ message.attachment_url }}" type="{{ message.attachment_content_type | e }}">
+                Your browser does not support audio playback.
+              </audio>
+              {% else %}
+              <a class="chat-file-attachment" href="{{ message.attachment_url }}">
+                <span class="chat-file-icon" aria-hidden="true">FILE</span>
+                <span>
+                  <strong>{{ message.attachment_name | e }}</strong>
+                  <small>{{ (message.attachment_size / 1024) | round(0) | int }} KB · Download</small>
+                </span>
+              </a>
+              {% endif %}
+            </div>
+            {% endif %}
+          </div>
+          <div class="chat-message-meta">
+            <time datetime="{{ message.created_at | e }}" data-chat-time>{{ message.created_at | e }}</time>
+            {% if message.sender_id == user.id %}
+            {% if message.read_at %}
+            <span class="chat-read-mark" title="Read">✓✓ Read</span>
+            {% elif message.delivered_at %}
+            <span class="chat-delivered-mark" title="Delivered">✓✓ Delivered</span>
+            {% else %}
+            <span title="Sent">✓ Sent</span>
+            {% endif %}
+            {% endif %}
+          </div>
+        </div>
+      </article>
+      {% endfor %}
+      {% else %}
+      <div class="chat-empty-state">
+        <span class="chat-empty-avatar">{{ conversation.other_user_label[:1] | upper | e }}</span>
+        <h3>Say hello to {{ conversation.other_user_label | e }}</h3>
+        <p>Start the conversation about {% if conversation.listing_title %}{{ conversation.listing_title | e }}{% else %}your message{% endif %}.</p>
+      </div>
+      {% endif %}
       <div class="chat-header-actions">
         <span class="chat-live-status" id="chat-live-status" role="status" aria-live="polite">Connecting…</span>
         <a class="chat-header-action" href="{{ url_for('messages_inbox_view') }}" aria-label="Back to inbox">
@@ -193,6 +266,12 @@
     });
   }
 
+  document.querySelectorAll("[data-chat-time]").forEach((time) => {
+    const date = new Date(time.dateTime);
+    if (!Number.isNaN(date.getTime())) {
+      time.textContent = date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    }
+  });
   const formatChatTimes = (root) => {
     root.querySelectorAll("[data-chat-time]").forEach((time) => {
       const date = new Date(time.dateTime);
@@ -205,6 +284,7 @@
 
   const chatHistory = document.getElementById("chat-history");
   if (chatHistory) chatHistory.scrollTop = chatHistory.scrollHeight;
+
 
   const liveStatus = document.getElementById("chat-live-status");
   if (chatHistory && liveStatus) {

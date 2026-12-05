@@ -80,6 +80,9 @@ def test_student_and_landlord_exchange_listing_messages(api):
         "Is the room available?",
         "Yes, it is available.",
     ]
+
+    assert messages[-1]["read_at"] is not None
+
     assert "Delete for me" in chat_page.text
     assert "Delete for everyone" in chat_page.text
     assert (

@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlencode
 from typing import Any
 
@@ -243,6 +244,7 @@ async def student_listing_detail_view(
     )
     if listing is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="listing not found")
+
     return templates.TemplateResponse(
         request=request,
         name="student_listing_detail.html",

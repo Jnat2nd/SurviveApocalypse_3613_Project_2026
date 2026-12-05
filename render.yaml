@@ -26,6 +26,12 @@ services:
         generateValue: true
       - key: CONFIG_PASSWORD
         generateValue: true
+      - key: ONESIGNAL_APP_ID
+        sync: false
+      - key: ONESIGNAL_REST_API_KEY
+        sync: false
+      - key: APP_BASE_URL
+        sync: false
 
 databases:
   - name: student-accommodation-db

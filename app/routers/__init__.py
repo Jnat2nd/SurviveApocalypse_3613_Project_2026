@@ -8,6 +8,7 @@ from app.config import get_settings
 
 template_env = Environment(loader = FileSystemLoader("app/templates",), )
 template_env.globals['get_flashed_messages'] = get_flashed_messages
+template_env.globals['onesignal_app_id'] = lambda: get_settings().onesignal_app_id
 templates = Jinja2Templates(env=template_env)
 static_files = StaticFiles(directory="app/static")
 
@@ -26,6 +27,7 @@ from . import (
     accommodation,
     landlord_listing,
     messaging,
+    notifications,
 )
 
 api_router.include_router(accommodation.router)
