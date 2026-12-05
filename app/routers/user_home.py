@@ -10,6 +10,8 @@ from app.services import listings as listing_service
 from . import router, templates
 from app.utilities.pagination import Pagination
 
+LISTING_IMAGE_DIR = Path("app/static/img")
+LISTING_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
 LISTINGS_PAGE_SIZE = 10
 LISTING_IMAGE_DIR = Path("app/static/img")
 LISTING_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
@@ -159,6 +161,8 @@ async def student_listings_view(
         listings.sort(key=lambda item: int(item["price"]))
     elif sort == "price_desc":
         listings.sort(key=lambda item: int(item["price"]), reverse=True)
+    elif listings:
+        listings.sort(key=lambda item: int(item["id"]), reverse=True)
 
     area_options = [
         {"value": "st_augustine", "label": "St. Augustine"},

@@ -5,7 +5,8 @@
   <header class="app-topbar">
     <a class="brand-wordmark" href="{{ url_for('index_view') }}">NestLink</a>
     <nav class="app-topnav" aria-label="App">
-      <a class="{{ 'is-active' if request.url.path.startswith('/app') }}" href="{{ url_for('user_home_view') }}">Home</a>
+      <a class="{{ 'is-active' if request.url.path == '/app' }}" href="{{ url_for('user_home_view') }}">Home</a>
+      <a class="{{ 'is-active' if request.url.path.startswith('/app/messages') }}" href="{{ url_for('messages_inbox_view') }}">Messages</a>
       {% if user.role == "landlord" %}
       <a class="{{ 'is-active' if request.url.path == '/landlord/listings' }}" href="/landlord/listings">My listings</a>
       <a class="{{ 'is-active' if request.url.path == '/landlord/listings/new' }}" href="{{ url_for('landlord_listing_new_view') }}">New listing</a>
@@ -15,7 +16,7 @@
       <span class="app-user">{{ user.username }}</span>
     </nav>
   </header>
-  <main class="app-main">
+  <main class="app-main {% if request.url.path.startswith('/app/messages') %}app-main-messages{% endif %}">
     {% for message in get_flashed_messages(request) %}
     <div class="alert alert-{{ message.type }}" role="alert">{{ message.message }}</div>
     {% endfor %}
