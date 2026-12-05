@@ -701,23 +701,37 @@ def get_attachment(
 ) -> dict[str, Any] | None:
     with Session(engine) as session:
         message = session.get(ConversationMessage, message_id)
+
         if message is None or message.attachment_path is None:
             return None
-        conversation = session.get(Conversation, message.conversation_id)
-        if conversation is None or user_id not in {
-            conversation.participant_one_id,
-            conversation.participant_two_id,
-        } or _is_deleted_for(conversation, user_id):
-        } or _is_deleted_for(conversation, user_id) or not _message_visible_to(
-            message, user_id
+
+        conversation = session.get(
+            Conversation,
+            message.conversation_id,
+        )
+
+        if (
+            conversation is None
+            or user_id
+            not in {
+                conversation.participant_one_id,
+                conversation.participant_two_id,
+            }
+            or _is_deleted_for(conversation, user_id)
+            or not _message_visible_to(message, user_id)
         ):
             return None
+
         stored_name = Path(message.attachment_path).name
+
         if stored_name != message.attachment_path:
             return None
+
         path = MESSAGES_UPLOAD_DIR / stored_name
+
         if not path.is_file():
             return None
+
         return {
             "path": path,
             "filename": message.attachment_name,
