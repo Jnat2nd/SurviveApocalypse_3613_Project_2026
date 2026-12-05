@@ -61,9 +61,30 @@
           {% if listing.address %}<p class="card-text mb-2"><strong>Address:</strong> {{ listing.address | e }}</p>{% endif %}
           <p class="card-text mb-2"><strong>Price:</strong> {{ listing.price | e }}</p>
           {% if listing.security_deposit %}<p class="card-text mb-2"><strong>Security deposit:</strong> {{ listing.security_deposit | e }}</p>{% endif %}
-          <p class="card-text mb-2"><strong>Utilities included:</strong> {{ listing.utilities_included | e }}</p>
           <p class="card-text mb-2"><strong>Amenities:</strong> {{ listing.amenities | e }}</p>
           <p class="card-text mb-0"><strong>Status:</strong> {{ listing.status | e }}</p>
+          <div class="d-flex flex-wrap gap-2 mt-3">
+            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('landlord_listing_edit_view', listing_id=listing.id) }}">Edit</a>
+            <form method="post" action="{{ url_for('landlord_listing_delete_action', listing_id=listing.id) }}" onsubmit="return confirm('Delete this listing?');">
+              <button class="btn btn-sm btn-outline-danger" type="submit">Delete</button>
+            </form>
+            {% if listing.status in ['approved', 'inactive'] %}
+            <form method="post" action="{{ url_for('landlord_listing_status_action', listing_id=listing.id) }}">
+              <input type="hidden" name="action" value="activate">
+              <button class="btn btn-sm btn-success" type="submit">Mark active</button>
+            </form>
+            {% elif listing.status == 'active' %}
+            <form method="post" action="{{ url_for('landlord_listing_status_action', listing_id=listing.id) }}">
+              <input type="hidden" name="action" value="deactivate">
+              <button class="btn btn-sm btn-outline-danger" type="submit">Mark inactive</button>
+            </form>
+            {% elif listing.status == 'rejected' %}
+            <form method="post" action="{{ url_for('landlord_listing_status_action', listing_id=listing.id) }}">
+              <input type="hidden" name="action" value="resubmit">
+              <button class="btn btn-sm btn-outline-secondary" type="submit">Resubmit</button>
+            </form>
+            {% endif %}
+          </div>
         </div>
       </article>
     </div>

@@ -31,10 +31,8 @@ class ListingBody(BaseModel):
     ] = "apartment"
     address: str = ""
     price: int
-
     security_deposit: int = 0
     utilities_included: Literal["yes", "no"] = "no"
-
     amenities: str | list[str] = ""
 
     contact_phone: str
@@ -50,6 +48,21 @@ class ListingBody(BaseModel):
     @classmethod
     def validate_amenities(cls, value: str | list[str]) -> str:
         return normalize_listing_amenities(value)
+
+
+class ListingUpdateBody(BaseModel):
+    title: str | None = None
+    description: str | None = None
+    area: str | None = None
+    property_type: str | None = None
+    address: str | None = None
+    price: int | None = None
+    security_deposit: int | None = None
+    utilities_included: str | None = None
+    amenities: str | list[str] | None = None
+    contact_phone: str | None = None
+    contact_email: str | None = None
+    photos: str | None = None
 
 
 class TransitionBody(BaseModel):
@@ -96,6 +109,76 @@ def submit(body: ListingBody, current_user: ApiUserDep) -> dict[str, Any]:
     return result
 
 
+@router.get("/landlord/listings")
+def landlord_list(current_user: ApiUserDep) -> dict[str, Any]:
+    result = listings.list_for_landlord(current_user.id)
+    if not result.get("ok"):
+        raise HTTPException(status_code=403, detail=result.get("error"))
+    return result
+
+
+@router.get("/landlord/listings/{listing_id}")
+def landlord_detail(listing_id: int, current_user: ApiUserDep) -> dict[str, Any]:
+    result = listings.get_landlord_listing(current_user.id, listing_id)
+    if not result.get("ok"):
+        code = result.get("code")
+        raise HTTPException(
+            status_code=404 if code == "not_found" else 403,
+            detail=result.get("error"),
+        )
+    return result
+
+
+@router.put("/landlord/listings/{listing_id}")
+@router.patch("/landlord/listings/{listing_id}")
+def landlord_update(
+    listing_id: int,
+    body: ListingUpdateBody,
+    current_user: ApiUserDep,
+) -> dict[str, Any]:
+    current = listings.get_landlord_listing(current_user.id, listing_id)
+    if not current.get("ok"):
+        code = current.get("code")
+        raise HTTPException(
+            status_code=404 if code == "not_found" else 403,
+            detail=current.get("error"),
+        )
+    existing = current["listing"]
+    result = listings.update_listing(
+        current_user.id,
+        listing_id,
+        title=body.title if body.title is not None else existing["title"],
+        description=body.description if body.description is not None else existing.get("description", ""),
+        area=body.area if body.area is not None else existing["area"],
+        property_type=body.property_type if body.property_type is not None else existing.get("property_type", ""),
+        address=body.address if body.address is not None else existing.get("address", ""),
+        price=body.price if body.price is not None else existing["price"],
+        security_deposit=body.security_deposit if body.security_deposit is not None else existing.get("security_deposit", 0),
+        utilities_included=body.utilities_included if body.utilities_included is not None else existing.get("utilities_included", "no"),
+        amenities=body.amenities if body.amenities is not None else existing.get("amenities", ""),
+        contact_phone=body.contact_phone if body.contact_phone is not None else existing["contact_phone"],
+        contact_email=body.contact_email if body.contact_email is not None else existing["contact_email"],
+        photos=body.photos if body.photos is not None else existing.get("photos", ""),
+    )
+    if not result.get("ok"):
+        code = result.get("code")
+        status_code = 404 if code == "not_found" else 403 if code == "forbidden" else 400
+        raise HTTPException(status_code=status_code, detail=result.get("error"))
+    return result
+
+
+@router.delete("/landlord/listings/{listing_id}")
+def landlord_delete(listing_id: int, current_user: ApiUserDep) -> dict[str, Any]:
+    result = listings.delete_listing(current_user.id, listing_id)
+    if not result.get("ok"):
+        code = result.get("code")
+        raise HTTPException(
+            status_code=404 if code == "not_found" else 403,
+            detail=result.get("error"),
+        )
+    return result
+
+
 @router.post("/listings/{listing_id}/transition")
 def transition(
     listing_id: int,
@@ -118,8 +201,8 @@ def transition(
 def browse(
     current_user: ApiUserDep,
     area: str | None = None,
-    min_price: str | None = None,
-    max_price: str | None = None,
+    min_price: int | str | None = None,
+    max_price: int | None = None,
     amenity: str | None = None,
     sort: str | None = None,
 ) -> dict[str, Any]:

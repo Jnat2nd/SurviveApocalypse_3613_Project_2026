@@ -1,0 +1,31 @@
+{% macro listing_gallery(listing, large=false) -%}
+<div class="listing-gallery{% if large %} listing-gallery--large{% endif %}" data-listing-gallery aria-label="{{ listing.title | e }} photos">
+  {% if listing.images %}
+  {% for image in listing.images %}
+  <img
+    class="listing-gallery-image{% if not loop.first %} d-none{% endif %}"
+    src="{{ image.url | e }}"
+    alt="{{ image.alt | e }}"
+    {% if not loop.first %}aria-hidden="true"{% endif %}
+    loading="lazy"
+  >
+  {% endfor %}
+  {% if listing.images | length > 1 %}
+  <button class="listing-gallery-control listing-gallery-prev" type="button" data-gallery-prev aria-label="Previous photo of {{ listing.title | e }}">
+    <span aria-hidden="true">&larr;</span>
+  </button>
+  <button class="listing-gallery-control listing-gallery-next" type="button" data-gallery-next aria-label="Next photo of {{ listing.title | e }}">
+    <span aria-hidden="true">&rarr;</span>
+  </button>
+  <span class="listing-gallery-count" data-gallery-count aria-live="polite">1 / {{ listing.images | length }}</span>
+  {% endif %}
+  {% else %}
+  <div class="listing-gallery-placeholder" role="img" aria-label="No photos available for {{ listing.title | e }}">
+    <svg viewBox="0 0 96 80" aria-hidden="true" focusable="false">
+      <path d="M12 37 48 8l36 29v34H58V50H38v21H12z"></path>
+      <path d="M6 38 48 4l42 34M21 25V12h12v3"></path>
+    </svg>
+  </div>
+  {% endif %}
+</div>
+{%- endmacro %}

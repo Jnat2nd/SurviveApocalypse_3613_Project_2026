@@ -11,22 +11,18 @@ from starlette.datastructures import FormData, UploadFile
 
 from app.dependencies.auth import get_current_user
 from app.dependencies.session import SessionDep
+from app.models.listing import Listing
 from app.models.user import User
 from app.routers import accommodation
+from app.services import listings as listing_service
 from app.utilities.flash import flash
 from app.utilities.phone import normalize_phone
 
 from . import router, templates
 
-AMENITY_OPTIONS = (
-    ("wifi", "WiFi"),
-    ("air_conditioning", "Air Conditioning"),
-    ("parking", "Parking"),
-    ("laundry", "Laundry"),
-    ("furnished", "Furnished"),
-    ("security_cameras", "Security Cameras"),
-    ("water_included", "Water Included"),
-    ("electricity_included", "Electricity Included"),
+AMENITY_OPTIONS = tuple(
+    (value, label)
+    for value, label in listing_service.AMENITY_LABELS.items()
 )
 
 VALID_AMENITIES = {value for value, _ in AMENITY_OPTIONS}
@@ -59,6 +55,7 @@ DEFAULT_VALUES = {
     "utilities_included": "no",
     "contact_phone": "",
     "contact_email": "",
+    "photos": "",
 }
 
 EMAIL_ADAPTER = TypeAdapter(EmailStr)
@@ -241,7 +238,24 @@ def _render_form(
     errors: dict[str, str] | None = None,
     submit_error: str | None = None,
     status_code: int = status.HTTP_200_OK,
+    listing: Listing | None = None,
+    removed_photos: list[str] | None = None,
 ) -> HTMLResponse:
+    amenity_pages = [
+        AMENITY_OPTIONS[index:index + 9]
+        for index in range(0, len(AMENITY_OPTIONS), 9)
+    ]
+    existing_photos = []
+    if listing and listing.photos:
+        removed = set(removed_photos or [])
+        existing_photos = [
+            {
+                "name": name,
+                "url": str(request.url_for("static", path=f"img/{name}")),
+            }
+            for name in listing.photos.split(",")
+            if name and name not in removed
+        ]
     return templates.TemplateResponse(
         request=request,
         name="landlord_listing_form.html",
@@ -251,8 +265,12 @@ def _render_form(
             "errors": errors or {},
             "submit_error": submit_error,
             "amenity_options": AMENITY_OPTIONS,
+            "amenity_pages": amenity_pages,
             "property_types": PROPERTY_TYPES,
             "areas": AREAS,
+            "listing": listing,
+            "existing_photos": existing_photos,
+            "removed_photos": removed_photos or [],
         },
         status_code=status_code,
     )
@@ -327,6 +345,196 @@ async def landlord_listing_new_action(request: Request, db: SessionDep):
         )
 
     flash(request, "Listing submitted successfully. It is now pending review.", "success")
+    return RedirectResponse(
+        url=request.url_for("landlord_listings_view"),
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
+
+
+@router.get("/landlord/listings", response_class=HTMLResponse, name="landlord_listings_view")
+async def landlord_listings_view(request: Request, db: SessionDep):
+    user, redirect = await _landlord_or_redirect(request, db)
+    if redirect is not None:
+        return redirect
+    result = listing_service.list_for_landlord(user.id)
+    return templates.TemplateResponse(
+        request=request,
+        name="landlord_listings.html",
+        context={
+            "user": user,
+            "listings": result.get("listings", []),
+            "error": None if result.get("ok") else result.get("error"),
+            "filters": {"status": "", "area": ""},
+            "status_options": listing_service.STATUS_OPTIONS,
+            "allowed_areas": listing_service.AREA_OPTIONS,
+        },
+    )
+
+
+def _listing_values(listing: Listing) -> dict[str, Any]:
+    values = dict(DEFAULT_VALUES)
+    for key in values:
+        if key == "amenities":
+            continue
+        value = getattr(listing, key, "")
+        values[key] = "" if value is None else str(value)
+    values["amenities"] = [item.strip().lower() for item in listing.amenities.split(",") if item.strip()]
+    return values
+
+
+@router.get(
+    "/landlord/listings/{listing_id}/edit",
+    response_class=HTMLResponse,
+    name="landlord_listing_edit_view",
+)
+async def landlord_listing_edit_view(
+    listing_id: int,
+    request: Request,
+    db: SessionDep,
+):
+    user, redirect = await _landlord_or_redirect(request, db)
+    if redirect is not None:
+        return redirect
+    listing = db.get(Listing, listing_id)
+    if listing is None:
+        raise HTTPException(status_code=404, detail="listing not found")
+    if listing.landlord_id != user.id:
+        raise HTTPException(status_code=403, detail="listing does not belong to this landlord")
+    return _render_form(request, user, _listing_values(listing), listing=listing)
+
+
+@router.post(
+    "/landlord/listings/{listing_id}/edit",
+    response_class=HTMLResponse,
+    name="landlord_listing_edit_action",
+)
+async def landlord_listing_edit_action(
+    listing_id: int,
+    request: Request,
+    db: SessionDep,
+):
+    user, redirect = await _landlord_or_redirect(request, db)
+    if redirect is not None:
+        return redirect
+    listing = db.get(Listing, listing_id)
+    if listing is None:
+        raise HTTPException(status_code=404, detail="listing not found")
+    if listing.landlord_id != user.id:
+        raise HTTPException(status_code=403, detail="listing does not belong to this landlord")
+
+    form = await request.form()
+    values = _read_form(form)
+    existing_photo_names = [
+        name for name in listing.photos.split(",") if name
+    ]
+    removed_photos = list(
+        dict.fromkeys(
+            name
+            for name in form.getlist("remove_photos")
+            if name in existing_photo_names
+        )
+    )
+    errors, price, deposit = _validate(values)
+    uploads = [item for item in form.getlist("photos") if isinstance(item, UploadFile)]
+    prepared_images, upload_errors = await _read_images(uploads)
+    errors.update(upload_errors)
+    if errors:
+        return _render_form(
+            request,
+            user,
+            values,
+            errors=errors,
+            listing=listing,
+            removed_photos=removed_photos,
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        )
+
+    saved_images = _save_images(prepared_images)
+    retained_photos = [
+        name for name in existing_photo_names if name not in removed_photos
+    ]
+    photos = ",".join([*retained_photos, *(path.name for path in saved_images)])
+    result = listing_service.update_listing(
+        user.id,
+        listing_id,
+        title=values["title"],
+        description=values["description"],
+        area=values["area"],
+        property_type=values["property_type"],
+        address=values["address"],
+        price=price,
+        security_deposit=deposit,
+        utilities_included=values["utilities_included"],
+        amenities=values["amenities"],
+        contact_phone=values["contact_phone"],
+        contact_email=values["contact_email"],
+        photos=photos,
+    )
+    if not result.get("ok"):
+        for path in saved_images:
+            path.unlink(missing_ok=True)
+        code = result.get("code")
+        status_code = 404 if code == "not_found" else 403 if code == "forbidden" else 400
+        return _render_form(
+            request,
+            user,
+            values,
+            submit_error=result.get("error"),
+            listing=listing,
+            status_code=status_code,
+        )
+
+    flash(request, "Listing updated successfully.", "success")
+    return RedirectResponse(
+        url=request.url_for("landlord_listings_view"),
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
+
+
+@router.post(
+    "/landlord/listings/{listing_id}/delete",
+    response_class=HTMLResponse,
+    name="landlord_listing_delete_action",
+)
+async def landlord_listing_delete_action(
+    listing_id: int,
+    request: Request,
+    db: SessionDep,
+):
+    user, redirect = await _landlord_or_redirect(request, db)
+    if redirect is not None:
+        return redirect
+    result = listing_service.delete_listing(user.id, listing_id)
+    if not result.get("ok"):
+        flash(request, result.get("error", "Unable to delete listing."), "danger")
+    else:
+        flash(request, "Listing deleted successfully.", "success")
+    return RedirectResponse(
+        url=request.url_for("landlord_listings_view"),
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
+
+
+@router.post(
+    "/landlord/listings/{listing_id}/status",
+    response_class=HTMLResponse,
+    name="landlord_listing_status_action",
+)
+async def landlord_listing_status_action(
+    listing_id: int,
+    request: Request,
+    db: SessionDep,
+):
+    user, redirect = await _landlord_or_redirect(request, db)
+    if redirect is not None:
+        return redirect
+    form = await request.form()
+    action = str(form.get("action", "")).strip()
+    result = listing_service.transition(user.id, listing_id, action)
+    if not result.get("ok"):
+        flash(request, result.get("error", "Unable to update listing status."), "danger")
+    else:
+        flash(request, f"Listing marked {result['listing']['status']}.", "success")
     return RedirectResponse(
         url=request.url_for("landlord_listings_view"),
         status_code=status.HTTP_303_SEE_OTHER,

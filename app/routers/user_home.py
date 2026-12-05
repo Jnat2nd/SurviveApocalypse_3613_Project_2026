@@ -1,16 +1,18 @@
+from pathlib import Path
 from urllib.parse import urlencode
+from typing import Any
 
-from fastapi import Query, Request, status
-from fastapi.responses import HTMLResponse
-
-from app.dependencies.auth import AuthDep
+from fastapi import APIRouter, HTTPException, Depends, Request, Query, status
+from fastapi.responses import HTMLResponse, RedirectResponse
 from app.dependencies.session import SessionDep
+from app.dependencies.auth import AuthDep, IsUserLoggedIn, get_current_user, is_admin
 from app.services import listings as listing_service
+from . import router, templates
 from app.utilities.pagination import Pagination
 
-from . import router, templates
-
 LISTINGS_PAGE_SIZE = 10
+LISTING_IMAGE_DIR = Path("app/static/img")
+LISTING_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
 AREA_OPTIONS = listing_service.AREA_OPTIONS
 AREA_LABELS = listing_service.AREA_LABELS
 AMENITY_OPTIONS = [
@@ -20,31 +22,38 @@ AMENITY_OPTIONS = [
 AMENITY_LABELS = dict(listing_service.AMENITY_LABELS)
 
 
-def _format_area(value: str | None) -> str:
-    key = str(value or "").strip().lower()
-    if key in AREA_LABELS:
-        return AREA_LABELS[key]
-    return key.replace("_", " ").title() if key else ""
-
-
-def _format_price(value: int | str | None) -> str:
-    try:
-        amount = int(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        amount = 0
-    return f"TT$ {amount:,} / month"
-
-
-def _format_amenities(value: str | None) -> list[str]:
-    tokens = [token.strip().lower() for token in str(value or "").split(",") if token.strip()]
-    labels: list[str] = []
-    for token in tokens:
-        labels.append(AMENITY_LABELS.get(token, token.replace("-", " ").replace("_", " ").title()))
-    return labels
-SORT_OPTIONS = [
-    {"value": "price_asc", "label": "Price ascending"},
-    {"value": "price_desc", "label": "Price descending"},
-]
+def _prepare_student_listing(request: Request, item: dict[str, Any]) -> dict[str, Any]:
+    listing = dict(item)
+    image_names = [
+        name.strip()
+        for name in str(listing.get("photos") or "").split(",")
+        if name.strip()
+    ]
+    available_image_names = [
+        name for name in image_names
+        if (
+            Path(name).name == name
+            and Path(name).suffix.lower() in LISTING_IMAGE_SUFFIXES
+            and (LISTING_IMAGE_DIR / name).is_file()
+        )
+    ]
+    listing["images"] = [
+        {
+            "url": str(request.url_for("static", path=f"img/{name}")),
+            "alt": f"{listing['title']} photo {index + 1}",
+        }
+        for index, name in enumerate(available_image_names)
+    ]
+    listing["area_display"] = {
+        "st_augustine": "St. Augustine",
+        "mount_hope": "Mount Hope",
+    }.get(listing["area"], listing["area"].replace("_", " ").title())
+    listing["price_display"] = f"TT$ {int(listing['price']):,} / month"
+    listing["amenity_labels"] = [
+        listing_service.AMENITY_LABELS.get(value, value.replace("_", " ").replace("-", " ").title())
+        for value in listing_service._parse_amenities(listing.get("amenities", ""))
+    ]
+    return listing
 
 
 def _listings_page_url(page: int, filters: dict) -> str:
@@ -77,7 +86,7 @@ async def user_home_view(
     )
 
 
-@router.get("/app/listings", response_class=HTMLResponse)
+@router.get("/app/listings", response_class=HTMLResponse, name="student_listings_view")
 async def student_listings_view(
     request: Request,
     user: AuthDep,
@@ -86,51 +95,92 @@ async def student_listings_view(
     max_price: str | None = None,
     amenity: list[str] | None = Query(default=None),
     sort: str | None = None,
+    q: str | None = None,
     page: int = Query(default=1, ge=1),
 ):
+    if user.role != "student":
+        return templates.TemplateResponse(
+            request=request,
+            name="listings.html",
+            context={"user": user, "listings": [], "error": "students only", "filters": {}, "allowed_areas": [], "sort_options": [], "amenity_options": [], "result_count": 0},
+            status_code=status.HTTP_403_FORBIDDEN,
+        )
+
+    try:
+        max_price_value = int(max_price) if max_price not in (None, "") else None
+        min_price_value = int(min_price) if min_price not in (None, "") else None
+    except ValueError:
+        return templates.TemplateResponse(
+            request=request,
+            name="listings.html",
+            context={"user": user, "listings": [], "error": "Price filters must be whole numbers.", "filters": {}, "allowed_areas": [], "sort_options": [], "amenity_options": [], "result_count": 0},
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        )
+    if (max_price_value is not None and max_price_value < 0) or (min_price_value is not None and min_price_value < 0):
+        return templates.TemplateResponse(
+            request=request,
+            name="listings.html",
+            context={"user": user, "listings": [], "error": "Price filters cannot be negative.", "filters": {}, "allowed_areas": [], "sort_options": [], "amenity_options": [], "result_count": 0},
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        )
+
+    amenity_value = ",".join(amenity) if amenity else None
     result = listing_service.browse_for_students(
         user.id,
         area=area,
-        min_price=min_price,
-        max_price=max_price,
-        amenity=amenity,
+        min_price=min_price_value,
+        max_price=max_price_value,
+        amenity=amenity_value,
         sort=sort,
     )
-    selected_amenities = [str(value).strip().lower() for value in (amenity or []) if str(value).strip()]
+    listings = result.get("listings", []) if result.get("ok") else []
+    search_query = (q or "").strip()
+    if search_query:
+        search_terms = search_query.casefold().split()
+
+        def matches_search(item: dict[str, Any]) -> bool:
+            searchable = " ".join(
+                str(item.get(field) or "")
+                for field in (
+                    "title",
+                    "description",
+                    "area",
+                    "property_type",
+                    "address",
+                    "amenities",
+                )
+            ).casefold()
+            return all(term in searchable for term in search_terms)
+
+        listings = [item for item in listings if matches_search(item)]
+    if min_price_value is not None:
+        listings = [item for item in listings if int(item["price"]) >= min_price_value]
+    if sort == "price_asc":
+        listings.sort(key=lambda item: int(item["price"]))
+    elif sort == "price_desc":
+        listings.sort(key=lambda item: int(item["price"]), reverse=True)
+
+    area_options = [
+        {"value": "st_augustine", "label": "St. Augustine"},
+        {"value": "mount_hope", "label": "Mount Hope"},
+    ]
+    amenity_options = [{"value": value, "label": label} for value, label in listing_service.AMENITY_LABELS.items()]
+    listings = [_prepare_student_listing(request, item) for item in listings]
     filters = {
         "area": area or "",
         "min_price": min_price or "",
         "max_price": max_price or "",
-        "amenities": selected_amenities,
+        "amenities": amenity or [],
         "sort": sort or "",
+        "q": search_query,
     }
-    if result.get("ok"):
-        response_status = status.HTTP_200_OK
-    elif result.get("code") in listing_service.BROWSE_VALIDATION_CODES:
-        response_status = status.HTTP_422_UNPROCESSABLE_ENTITY
-    else:
-        response_status = status.HTTP_403_FORBIDDEN
-
-    all_listings = result.get("listings", [])
-    total_count = len(all_listings)
     pagination = None
-    page_listings = all_listings
     if result.get("ok"):
-        total_pages = Pagination(total_count, 1, LISTINGS_PAGE_SIZE).total_pages
+        total_pages = Pagination(len(listings), 1, LISTINGS_PAGE_SIZE).total_pages
         current_page = min(page, total_pages)
-        pagination = Pagination(total_count, current_page, LISTINGS_PAGE_SIZE)
+        pagination = Pagination(len(listings), current_page, LISTINGS_PAGE_SIZE)
         start = (current_page - 1) * LISTINGS_PAGE_SIZE
-        page_listings = all_listings[start : start + LISTINGS_PAGE_SIZE]
-
-    listings = [
-        {
-            **listing,
-            "area_display": _format_area(listing.get("area")),
-            "price_display": _format_price(listing.get("price")),
-            "amenity_labels": _format_amenities(listing.get("amenities")),
-        }
-        for listing in page_listings
-    ]
+        listings = listings[start : start + LISTINGS_PAGE_SIZE]
     return templates.TemplateResponse(
         request=request,
         name="listings.html",
@@ -139,53 +189,61 @@ async def student_listings_view(
             "listings": listings,
             "error": None if result.get("ok") else result.get("error"),
             "filters": filters,
-            "allowed_areas": AREA_OPTIONS,
-            "sort_options": SORT_OPTIONS,
-            "amenity_options": AMENITY_OPTIONS,
+            "allowed_areas": area_options,
+            "sort_options": [
+                {"value": "price_asc", "label": "Price ascending"},
+                {"value": "price_desc", "label": "Price descending"},
+            ],
+            "amenity_options": amenity_options,
             "result_count": len(listings),
             "pagination": pagination,
             "page_url": lambda num: _listings_page_url(num, filters),
         },
-        status_code=response_status,
+        status_code=(
+            status.HTTP_422_UNPROCESSABLE_ENTITY
+            if not result.get("ok") and result.get("code") in {
+                "invalid_area",
+                "invalid_sort",
+                "invalid_price_range",
+            }
+            else status.HTTP_403_FORBIDDEN
+            if not result.get("ok")
+            else status.HTTP_200_OK
+        ),
     )
 
 
-@router.get("/landlord/listings", response_class=HTMLResponse)
-async def landlord_listings_view(
+@router.get(
+    "/app/listings/{listing_id}",
+    response_class=HTMLResponse,
+    name="student_listing_detail_view",
+)
+async def student_listing_detail_view(
+    listing_id: int,
     request: Request,
     user: AuthDep,
-    status: str | None = None,
-    area: str | None = None,
 ):
-    if user.role != "landlord":
-        return templates.TemplateResponse(
-            request=request,
-            name="landlord_listings.html",
-            context={
-                "user": user,
-                "listings": [],
-                "error": "landlords only",
-            },
+    if user.role != "student":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="students only")
+
+    result = listing_service.browse_for_students(user.id)
+    if not result.get("ok"):
+        raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
+            detail=result.get("error", "eligible students only"),
         )
 
-    rows = [
-        item
-        for item in listing_service.list_all(status=status, area=area)
-        if item.get("landlord_id") == user.id
-    ]
+    listing = next(
+        (item for item in result["listings"] if item.get("id") == listing_id),
+        None,
+    )
+    if listing is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="listing not found")
     return templates.TemplateResponse(
         request=request,
-        name="landlord_listings.html",
+        name="student_listing_detail.html",
         context={
             "user": user,
-            "listings": rows,
-            "error": None,
-            "filters": {
-                "status": status or "",
-                "area": area or "",
-            },
-            "status_options": listing_service.STATUS_OPTIONS,
-            "allowed_areas": AREA_OPTIONS,
+            "listing": _prepare_student_listing(request, listing),
         },
     )
