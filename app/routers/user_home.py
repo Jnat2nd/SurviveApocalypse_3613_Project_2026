@@ -1,4 +1,5 @@
 from pathlib import Path
+from urllib.parse import urlencode
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Depends, Request, Query, status
@@ -6,10 +7,20 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from app.dependencies.session import SessionDep
 from app.dependencies.auth import AuthDep, IsUserLoggedIn, get_current_user, is_admin
 from app.services import listings as listing_service
+from app.utilities.pagination import Pagination
+
 from . import router, templates
 
 LISTING_IMAGE_DIR = Path("app/static/img")
 LISTING_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
+LISTINGS_PAGE_SIZE = 10
+AREA_OPTIONS = listing_service.AREA_OPTIONS
+AREA_LABELS = listing_service.AREA_LABELS
+AMENITY_OPTIONS = [
+    {"value": value, "label": label}
+    for value, label in listing_service.AMENITY_LABELS.items()
+]
+AMENITY_LABELS = dict(listing_service.AMENITY_LABELS)
 
 
 def _prepare_student_listing(request: Request, item: dict[str, Any]) -> dict[str, Any]:
@@ -46,6 +57,21 @@ def _prepare_student_listing(request: Request, item: dict[str, Any]) -> dict[str
     return listing
 
 
+def _listings_page_url(page: int, filters: dict) -> str:
+    params: list[tuple[str, str]] = [("page", str(page))]
+    if filters.get("area"):
+        params.append(("area", str(filters["area"])))
+    if filters.get("min_price") not in (None, ""):
+        params.append(("min_price", str(filters["min_price"])))
+    if filters.get("max_price") not in (None, ""):
+        params.append(("max_price", str(filters["max_price"])))
+    for amenity in filters.get("amenities") or []:
+        params.append(("amenity", str(amenity)))
+    if filters.get("sort"):
+        params.append(("sort", str(filters["sort"])))
+    return "?" + urlencode(params)
+
+
 @router.get("/app", response_class=HTMLResponse)
 async def user_home_view(
     request: Request,
@@ -71,6 +97,7 @@ async def student_listings_view(
     amenity: list[str] | None = Query(default=None),
     sort: str | None = None,
     q: str | None = None,
+    page: int = Query(default=1, ge=1),
 ):
     if user.role != "student":
         return templates.TemplateResponse(
@@ -133,6 +160,8 @@ async def student_listings_view(
         listings.sort(key=lambda item: int(item["price"]))
     elif sort == "price_desc":
         listings.sort(key=lambda item: int(item["price"]), reverse=True)
+    elif listings:
+        listings.sort(key=lambda item: int(item["id"]), reverse=True)
 
     area_options = [
         {"value": "st_augustine", "label": "St. Augustine"},
@@ -148,6 +177,13 @@ async def student_listings_view(
         "sort": sort or "",
         "q": search_query,
     }
+    pagination = None
+    if result.get("ok"):
+        total_pages = Pagination(len(listings), 1, LISTINGS_PAGE_SIZE).total_pages
+        current_page = min(page, total_pages)
+        pagination = Pagination(len(listings), current_page, LISTINGS_PAGE_SIZE)
+        start = (current_page - 1) * LISTINGS_PAGE_SIZE
+        listings = listings[start : start + LISTINGS_PAGE_SIZE]
     return templates.TemplateResponse(
         request=request,
         name="listings.html",
@@ -163,6 +199,8 @@ async def student_listings_view(
             ],
             "amenity_options": amenity_options,
             "result_count": len(listings),
+            "pagination": pagination,
+            "page_url": lambda num: _listings_page_url(num, filters),
         },
         status_code=(
             status.HTTP_422_UNPROCESSABLE_ENTITY
@@ -204,7 +242,6 @@ async def student_listing_detail_view(
     )
     if listing is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="listing not found")
-
     return templates.TemplateResponse(
         request=request,
         name="student_listing_detail.html",

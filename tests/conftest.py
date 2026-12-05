@@ -105,7 +105,7 @@ class ApiActions:
             "area": "st_augustine",
             "price": 2000,
             "amenities": "wifi",
-            "contact_phone": "555-0200",
+            "contact_phone": "+15555550200",
             "contact_email": "landlord@example.com",
         }
         payload.update(overrides)

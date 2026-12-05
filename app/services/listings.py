@@ -21,32 +21,23 @@ from app.services.lifecycle import (
 )
 
 ALLOWED_AREAS = {"st_augustine", "mount_hope"}
-AMENITY_OPTIONS = {
-    "wifi",
-    "parking",
-    "laundry",
-    "furnished",
-    "air_conditioning",
-    "backyard",
-    "balcony",
-    "bike-storage",
-    "desk",
-    "dishwasher",
-    "ensuite",
-    "garden",
-    "gym",
-    "river-view",
-    "security_cameras",
-    "shared-kitchen",
-    "shared_bathroom",
-    "shared_bedroom",
-    "storage",
-    "study_area",
-    "water",
-    "stove",
-    "electricity",
+AREA_LABELS = {
+    "st_augustine": "St. Augustine",
+    "mount_hope": "Mount Hope",
 }
-ALLOWED_AMENITIES = AMENITY_OPTIONS
+AREA_OPTIONS = [
+    {"value": value, "label": label} for value, label in AREA_LABELS.items()
+]
+STATUS_OPTIONS = [
+    {"value": "", "label": "All"},
+    {"value": "pending", "label": "Pending"},
+    {"value": "approved", "label": "Approved"},
+    {"value": "rejected", "label": "Rejected"},
+    {"value": "active", "label": "Active"},
+    {"value": "inactive", "label": "Inactive"},
+]
+SORT_OPTIONS = {"price_asc", "price_desc"}
+BROWSE_VALIDATION_CODES = {"invalid_price_range", "invalid_area", "invalid_sort"}
 AMENITY_LABELS = {
     "wifi": "WiFi",
     "parking": "Parking",
@@ -72,6 +63,17 @@ AMENITY_LABELS = {
     "stove": "Stove",
     "electricity": "Electricity",
 }
+AMENITY_OPTIONS = list(AMENITY_LABELS.keys())
+ALLOWED_AMENITIES = set(AMENITY_OPTIONS)
+SORT_ALIASES = {
+    "asc": "price_asc",
+    "ascending": "price_asc",
+    "desc": "price_desc",
+    "descending": "price_desc",
+    "price": "price_asc",
+    "price_asc": "price_asc",
+    "price_desc": "price_desc",
+}
 CANONICAL_AREAS = {"st_augustine", "mount_hope"}
 
 
@@ -79,8 +81,94 @@ def _now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _parse_amenities(raw: str) -> list[str]:
-    return [a.strip().lower() for a in (raw or "").split(",") if a.strip()]
+def _clean_optional_text(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _parse_amenities(raw: Any) -> list[str]:
+    if isinstance(raw, list):
+        values = raw
+    else:
+        values = str(raw or "").split(",")
+    tokens: list[str] = []
+    seen: set[str] = set()
+    for value in values:
+        token = str(value).strip().lower().replace(" ", "_")
+        if not token or token in seen:
+            continue
+        seen.add(token)
+        tokens.append(token)
+    return tokens
+
+
+def normalize_listing_amenities(raw: Any) -> str:
+    tokens = _parse_amenities(raw)
+    invalid_amenities = [token for token in tokens if token not in ALLOWED_AMENITIES]
+    if invalid_amenities:
+        raise ValueError(f"amenities must be from {AMENITY_OPTIONS}")
+    return ",".join(tokens)
+
+
+def _normalize_amenities(raw: Any) -> str:
+    return ",".join(_parse_amenities(raw))
+
+
+def _normalize_sort(value: Any) -> str | None:
+    text = _clean_optional_text(value)
+    if text is None:
+        return None
+    normalized = text.lower().replace(":", "_").replace("-", "_").replace(" ", "_")
+    if normalized in {"default", "none"}:
+        return None
+    return SORT_ALIASES.get(normalized, normalized)
+
+
+def _price_error(
+    name: str,
+    error_type: str,
+    message: str,
+    value: Any,
+) -> dict[str, Any]:
+    return {
+        "ok": False,
+        "code": "invalid_price_range",
+        "error": message,
+        "field": name,
+        "detail": [
+            {
+                "type": error_type,
+                "loc": ["query", name],
+                "msg": message,
+                "input": value,
+            }
+        ],
+    }
+
+
+def _parse_price(value: Any, name: str) -> tuple[int | None, dict[str, Any] | None]:
+    text = _clean_optional_text(value)
+    if text is None:
+        return None, None
+    try:
+        parsed = int(text)
+    except (TypeError, ValueError):
+        return None, _price_error(
+            name,
+            "int_parsing",
+            f"{name} must be a non-negative integer",
+            value,
+        )
+    if parsed < 0:
+        return None, _price_error(
+            name,
+            "greater_than_equal",
+            f"{name} must be non-negative",
+            value,
+        )
+    return parsed, None
 
 
 def submit_listing(
@@ -106,21 +194,15 @@ def submit_listing(
         return {"ok": False, "code": "invalid_area", "error": "invalid area"}
     if price <= 0:
         return {"ok": False, "error": "price must be positive"}
-    if isinstance(amenities, list):
-        amenity_names = amenities
-    else:
-        amenity_names = _parse_amenities(amenities)
-    normalized_amenities = ",".join(
-        dict.fromkeys(
-            str(amenity).strip().lower()
-            for amenity in amenity_names
-            if str(amenity).strip().lower() in ALLOWED_AMENITIES
-        )
-    )
-    if not normalized_amenities:
-        return {"ok": False, "code": "amenities_required", "error": "at least one amenity is required"}
-    if security_deposit < 0:
-        return {"ok": False, "code": "invalid_deposit", "error": "security deposit cannot be negative"}
+    try:
+        amenities = normalize_listing_amenities(amenities)
+    except ValueError as exc:
+        return {
+            "ok": False,
+            "code": "invalid_amenity",
+            "error": str(exc),
+        }
+    normalized_amenities = amenities
 
     with Session(engine) as session:
         initial_fields = fields_for_status("pending")
@@ -352,7 +434,11 @@ def browse_for_students(
     return {"ok": True, "listings": results}
 
 
-def list_all(*, status: str | None = None) -> list[dict[str, Any]]:
+def list_all(
+    *,
+    status: str | None = None,
+    area: str | None = None,
+) -> list[dict[str, Any]]:
     with Session(engine) as session:
         stmt = select(Listing).order_by(Listing.id)
         normalized_status = normalize_status(status) if status else None
@@ -361,6 +447,9 @@ def list_all(*, status: str | None = None) -> list[dict[str, Any]]:
                 stmt = stmt.where(Listing.status.in_({"approved", "verified"}))
             else:
                 stmt = stmt.where(Listing.status == normalized_status)
+        normalized_area = _clean_optional_text(area)
+        if normalized_area:
+            stmt = stmt.where(Listing.area == normalized_area.lower())
         return [r.model_dump() for r in session.exec(stmt).all()]
 
 

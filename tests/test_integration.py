@@ -146,7 +146,7 @@ class TestAuthenticationEndpoints:
                 "area": "st_augustine",
                 "price": 1200,
                 "amenities": "wifi",
-                "contact_phone": "555-0123",
+                "contact_phone": "+1 (555) 555-0123",
                 "contact_email": "landlord@example.com",
             },
             headers=api.headers_for("landlord"),
@@ -255,6 +255,61 @@ class TestListingEndpoints:
 
         assert response.status_code == 400
         assert "not available for messaging" in _detail(response)
+
+    def test_api_listing_submission_normalizes_phone(self, api):
+        listing = api.submit(
+            "Normalized API Phone",
+            contact_phone="1 (555). 555-0199",
+        )
+
+        assert listing["contact_phone"] == "+15555550199"
+
+    def test_api_listing_submission_rejects_invalid_phone(self, api):
+        response = api.client.post(
+            "/api/landlord/listings",
+            json={
+                "title": "Invalid API Phone",
+                "area": "st_augustine",
+                "price": 1200,
+                "amenities": "wifi",
+                "contact_phone": "012-3456",
+                "contact_email": "landlord@example.com",
+            },
+            headers=api.headers_for("landlord"),
+        )
+
+        assert response.status_code == 422
+        assert any(
+            error["loc"][-1] == "contact_phone"
+            for error in response.json()["detail"]
+        )
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("property_type", "spaceship"),
+            ("utilities_included", "sometimes"),
+            ("amenities", "wifi,pool"),
+        ],
+    )
+    def test_api_rejects_manipulated_listing_choices(self, api, field, value):
+        response = api.client.post(
+            "/api/landlord/listings",
+            json={
+                "title": "Invalid Choice",
+                "area": "st_augustine",
+                "price": 1200,
+                "amenities": "wifi",
+                "property_type": "apartment",
+                "utilities_included": "no",
+                "contact_phone": "1 (555) 555-0123",
+                "contact_email": "landlord@example.com",
+                field: value,
+            },
+            headers=api.headers_for("landlord"),
+        )
+
+        assert response.status_code == 422
 
     @pytest.mark.parametrize(
         ("case", "expected_code", "expected_detail"),
