@@ -318,12 +318,15 @@ async def landlord_listings_view(request: Request, db: SessionDep):
     if redirect is not None:
         return redirect
     result = listing_service.list_for_landlord(user.id)
+    landlord_listings = result.get("listings", [])
+    for listing in landlord_listings:
+        listing["review_history"] = listing_service.review_history(listing["id"])
     return templates.TemplateResponse(
         request=request,
         name="landlord_listings.html",
         context={
             "user": user,
-            "listings": result.get("listings", []),
+            "listings": landlord_listings,
             "error": None if result.get("ok") else result.get("error"),
             "filters": {"status": "", "area": ""},
             "status_options": listing_service.STATUS_OPTIONS,
@@ -499,6 +502,11 @@ async def landlord_listing_status_action(
         if action in {"verify", "approve", "reject"}:
             background_tasks.add_task(
                 notifications.notify_listing_update,
+                listing_id,
+            )
+        elif action == "resubmit":
+            background_tasks.add_task(
+                notifications.notify_new_listing,
                 listing_id,
             )
         flash(request, f"Listing marked {result['listing']['status']}.", "success")

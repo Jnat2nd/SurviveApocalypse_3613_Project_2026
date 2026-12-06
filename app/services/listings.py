@@ -9,6 +9,7 @@ from sqlmodel import Session, select
 
 from app.database import engine
 from app.models.listing import Listing
+from app.models.listing_status_history import ListingStatusHistory
 from app.models.message import Message
 from app.models.review_decision import ReviewDecision
 from app.services.housing_auth import get_user, is_eligible_student
@@ -80,6 +81,27 @@ CANONICAL_AREAS = {"st_augustine", "mount_hope"}
 
 def _now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _record_status_history(
+    session: Session,
+    listing_id: int,
+    actor_id: int,
+    action: str,
+    from_status: str | None,
+    to_status: str,
+    reason: str = "",
+) -> None:
+    session.add(
+        ListingStatusHistory(
+            listing_id=listing_id,
+            actor_id=actor_id,
+            action=action,
+            from_status=from_status,
+            to_status=to_status,
+            reason=reason,
+        )
+    )
 
 
 def _clean_optional_text(value: Any) -> str | None:
@@ -225,6 +247,17 @@ def submit_listing(
             created_at=_now(),
         )
         session.add(listing)
+        session.flush()
+        if listing.id is None:
+            raise RuntimeError("listing id was not assigned after insert")
+        _record_status_history(
+            session,
+            listing.id,
+            landlord_id,
+            "submit",
+            None,
+            normalize_status(listing.status),
+        )
         session.commit()
         session.refresh(listing)
         return {"ok": True, "listing": listing.model_dump()}
@@ -349,7 +382,10 @@ def transition(
             if actor["role"] != "admin":
                 return {"ok": False, "code": "forbidden", "error": "admin only"}
         elif action in {"activate", "deactivate", "resubmit", "submit"}:
-            if actor["role"] != "admin" and actor["id"] != row.get("landlord_id"):
+            if actor["role"] != "admin" and (
+                actor["role"] != "landlord"
+                or actor["id"] != row.get("landlord_id")
+            ):
                 return {"ok": False, "code": "forbidden", "error": "owner or admin only"}
         else:
             return {"ok": False, "code": "invalid_action", "error": f"action must be one of {ACTIONS}"}
@@ -368,12 +404,24 @@ def transition(
             return result
 
         updated = result["row"]
+        previous_status = normalize_status(listing.status)
+        next_status = normalize_status(updated["status"])
         listing.status = updated["status"]
         listing.flag_pending = updated["flag_pending"]
         listing.flag_verified = updated["flag_verified"]
         listing.flag_active = updated["flag_active"]
         listing.flag_rejected = updated["flag_rejected"]
         session.add(listing)
+        if previous_status != next_status:
+            _record_status_history(
+                session,
+                listing_id,
+                actor_id,
+                action,
+                previous_status,
+                next_status,
+                reason,
+            )
         if action in {"verify", "approve", "request_changes", "reject"}:
             decision = {
                 "verify": "approved",
@@ -423,14 +471,11 @@ def revise_and_resubmit(
             return {"ok": False, "code": "not_found", "error": "listing not found"}
         if listing.landlord_id != landlord_id:
             return {"ok": False, "code": "forbidden", "error": "owner only"}
-        if normalize_status(listing.status) not in {
-            "changes_requested",
-            "rejected",
-        }:
+        if normalize_status(listing.status) != "changes_requested":
             return {
                 "ok": False,
                 "code": "invalid_transition",
-                "error": "only listings with requested changes or rejection can be revised",
+                "error": "only listings with requested changes can be revised",
             }
 
         area = str(area or "").strip().lower()
@@ -486,19 +531,30 @@ def revise_and_resubmit(
         if not result.get("ok"):
             return result
         updated = result["row"]
+        previous_status = normalize_status(listing.status)
+        next_status = normalize_status(updated["status"])
         listing.status = updated["status"]
         listing.flag_pending = updated["flag_pending"]
         listing.flag_verified = updated["flag_verified"]
         listing.flag_active = updated["flag_active"]
         listing.flag_rejected = updated["flag_rejected"]
         session.add(listing)
+        if previous_status != next_status:
+            _record_status_history(
+                session,
+                listing_id,
+                landlord_id,
+                "resubmit",
+                previous_status,
+                next_status,
+            )
         session.commit()
         session.refresh(listing)
         return {"ok": True, "listing": listing.model_dump()}
 
 
 def browse_for_students(
-    student_id: int,
+    user_id: int,
     *,
     area: str | None = None,
     min_price: int | str | None = None,
@@ -506,10 +562,10 @@ def browse_for_students(
     amenity: str | None = None,
     sort: str | None = None,
 ) -> dict[str, Any]:
-    student = get_user(student_id)
-    if not student or student["role"] != "student":
+    user = get_user(user_id)
+    if not user or user["role"] not in {"student", "landlord", "admin"}:
         return {"ok": False, "error": "students only"}
-    if not student.get("student_id") and not student.get("provisional"):
+    if user["role"] == "student" and not user.get("student_id") and not user.get("provisional"):
         return {"ok": False, "code": "ineligible_student", "error": "eligible students only"}
 
     area_value = str(area).strip().lower() if area is not None else ""
@@ -596,6 +652,28 @@ def review_history(listing_id: int) -> list[dict[str, Any]]:
             .order_by(ReviewDecision.timestamp, ReviewDecision.id)
         ).all()
         return [decision.model_dump() for decision in decisions]
+
+
+def status_history(actor_id: int, listing_id: int) -> dict[str, Any]:
+    actor = get_user(actor_id)
+    if not actor:
+        return {"ok": False, "code": "forbidden", "error": "unknown user"}
+
+    with Session(engine) as session:
+        listing = session.get(Listing, listing_id)
+        if listing is None:
+            return {"ok": False, "code": "not_found", "error": "listing not found"}
+        if actor["role"] != "admin" and (
+            actor["role"] != "landlord" or actor["id"] != listing.landlord_id
+        ):
+            return {"ok": False, "code": "forbidden", "error": "owner or admin only"}
+
+        entries = session.exec(
+            select(ListingStatusHistory)
+            .where(ListingStatusHistory.listing_id == listing_id)
+            .order_by(ListingStatusHistory.timestamp, ListingStatusHistory.id)
+        ).all()
+        return {"ok": True, "history": [entry.model_dump() for entry in entries]}
 
 
 def send_message(student_id: int, listing_id: int, body: str) -> dict[str, Any]:

@@ -68,12 +68,11 @@ class ApprovedState(ListingState):
     value = "approved"
     visible_to_students = True
     messageable = True
-    allowed_actions = frozenset({"activate", "request_changes", "reject"})
+    allowed_actions = frozenset({"activate", "request_changes"})
 
     def _transition(self, action: str) -> ListingState:
         return {
             "activate": ActiveState,
-            "reject": RejectedState,
             "request_changes": ChangesRequestedState,
         }[action]()
 

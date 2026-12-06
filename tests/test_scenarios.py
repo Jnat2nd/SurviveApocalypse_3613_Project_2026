@@ -340,16 +340,26 @@ class TestAdminReviewWorkflows:
         assert api.transition(listing["id"], "verify", api.headers_for("admin")).status_code == 200
         assert api.status(listing["id"]) == "approved"
 
-    def test_admin_can_reject_an_approved_listing(self, api, approved_listing):
-        response = api.transition(
+    def test_approved_listing_requires_changes_request_before_resubmission(
+        self, api, approved_listing
+    ):
+        rejected = api.transition(
             approved_listing["id"],
             "reject",
             api.headers_for("admin"),
             reason="Pricing details need correction.",
         )
+        assert rejected.status_code == 400
+        assert api.status(approved_listing["id"]) == "approved"
 
-        assert response.status_code == 200
-        assert api.status(approved_listing["id"]) == "rejected"
+        requested = api.transition(
+            approved_listing["id"],
+            "request_changes",
+            api.headers_for("admin"),
+            reason="Pricing details need correction.",
+        )
+        assert requested.status_code == 200
+        assert api.status(approved_listing["id"]) == "changes_requested"
 
         resubmitted = api.transition(
             approved_listing["id"], "resubmit", api.headers_for("landlord")
@@ -405,12 +415,12 @@ class TestOwnershipWorkflows:
         assert owner_attempt.status_code == 200
         assert api.status(approved_listing["id"]) == "inactive"
 
-    def test_other_landlord_cannot_resubmit_a_rejected_listing(self, api):
+    def test_other_landlord_cannot_resubmit_a_listing_with_requested_changes(self, api):
         listing = api.submit("Scenario Resubmit Gate")
         assert api.transition(listing["id"], "verify", api.headers_for("admin")).status_code == 200
         assert api.transition(
             listing["id"],
-            "reject",
+            "request_changes",
             api.headers_for("admin"),
             reason="Ownership documents are missing.",
         ).status_code == 200
@@ -419,7 +429,7 @@ class TestOwnershipWorkflows:
             listing["id"], "resubmit", api.headers_for("landlord2")
         )
         assert other_attempt.status_code == 403
-        assert api.status(listing["id"]) == "rejected"
+        assert api.status(listing["id"]) == "changes_requested"
 
         owner_attempt = api.transition(
             listing["id"], "resubmit", api.headers_for("landlord")
@@ -487,13 +497,13 @@ class TestStudentWorkflows:
         assert response.status_code == 400
         assert response.json()["detail"] == "body required"
 
-    def test_landlord_cannot_use_student_features(self, api):
-        response = api.client.get(
-            "/api/student/listings", headers=api.headers_for("landlord")
-        )
-
-        assert response.status_code == 403
-        assert response.json()["detail"] == "students only"
+    def test_landlord_can_browse_student_listings_but_not_message(self, api):
+        for role in ("landlord", "admin"):
+            response = api.client.get(
+                "/api/student/listings", headers=api.headers_for(role)
+            )
+            assert response.status_code == 200
+            assert isinstance(response.json()["listings"], list)
 
         message = api.client.post(
             "/api/student/messages",

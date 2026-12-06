@@ -62,9 +62,21 @@
           <p class="card-text mb-2"><strong>Price:</strong> {{ listing.price | e }}</p>
           {% if listing.security_deposit %}<p class="card-text mb-2"><strong>Security deposit:</strong> {{ listing.security_deposit | e }}</p>{% endif %}
           <p class="card-text mb-2"><strong>Amenities:</strong> {{ listing.amenities | e }}</p>
-          <p class="card-text mb-0"><strong>Status:</strong> {{ listing.status | e }}</p>
+          <p class="card-text mb-0"><strong>Status:</strong> {{ listing.status | replace('_', ' ') | title | e }}</p>
+          {% if listing.review_history %}
+          <div class="border-top pt-3 mt-3">
+            <h3 class="h6">Admin review history</h3>
+            <ul class="mb-0">
+              {% for entry in listing.review_history %}
+              <li>{{ entry.decision | replace('_', ' ') | title | e }}{% if entry.reason %}: {{ entry.reason | e }}{% endif %}</li>
+              {% endfor %}
+            </ul>
+          </div>
+          {% endif %}
+          {% if listing.status == 'changes_requested' %}
+          <a class="btn btn-primary mt-3" href="{{ url_for('landlord_listing_edit_view', listing_id=listing.id) }}">Update and resubmit</a>
+          {% endif %}
           <div class="d-flex flex-wrap gap-2 mt-3">
-            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('landlord_listing_edit_view', listing_id=listing.id) }}">Edit</a>
             <form method="post" action="{{ url_for('landlord_listing_delete_action', listing_id=listing.id) }}" onsubmit="return confirm('Delete this listing?');">
               <button class="btn btn-sm btn-outline-danger" type="submit">Delete</button>
             </form>
@@ -77,11 +89,6 @@
             <form method="post" action="{{ url_for('landlord_listing_status_action', listing_id=listing.id) }}">
               <input type="hidden" name="action" value="deactivate">
               <button class="btn btn-sm btn-outline-danger" type="submit">Mark inactive</button>
-            </form>
-            {% elif listing.status == 'rejected' %}
-            <form method="post" action="{{ url_for('landlord_listing_status_action', listing_id=listing.id) }}">
-              <input type="hidden" name="action" value="resubmit">
-              <button class="btn btn-sm btn-outline-secondary" type="submit">Resubmit</button>
             </form>
             {% endif %}
           </div>

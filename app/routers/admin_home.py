@@ -1,10 +1,11 @@
-from fastapi import Form, Request
+from fastapi import BackgroundTasks, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.dependencies.auth import AdminDep
 from app.dependencies.session import SessionDep
 from app.repositories.user import UserRepository
 from app.services import listings as listing_service
+from app.services import notifications
 from app.utilities.flash import flash
 
 from . import router, templates
@@ -90,6 +91,7 @@ async def admin_review_listing_action(
     request: Request,
     listing_id: int,
     user: AdminDep,
+    background_tasks: BackgroundTasks,
     decision: str = Form(...),
     reason: str = Form(""),
 ):
@@ -97,6 +99,11 @@ async def admin_review_listing_action(
         user.id, listing_id, decision, reason=reason
     )
     if result.get("ok"):
+        background_tasks.add_task(
+            notifications.notify_listing_update,
+            listing_id,
+            reason,
+        )
         flash(request, f"Listing review saved: {result['listing']['status']}.", "success")
     else:
         flash(request, result.get("error", "Unable to save listing review."), "danger")

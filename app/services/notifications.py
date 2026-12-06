@@ -266,12 +266,12 @@ def notify_new_listing(listing_id: int) -> None:
             admin_id,
             "admin_alerts",
             "Listing needs review",
-            f"{title} was submitted for review.",
+            f"{title} is waiting for admin review.",
             "/admin/listings",
         )
 
 
-def notify_listing_update(listing_id: int) -> None:
+def notify_listing_update(listing_id: int, reason: str = "") -> None:
     with Session(engine) as session:
         listing = session.get(Listing, listing_id)
         if listing is None:
@@ -279,11 +279,15 @@ def notify_listing_update(listing_id: int) -> None:
         landlord_id = listing.landlord_id
         title = listing.title
         status = listing.status
+    feedback = reason.strip()
+    body = f"{title} is now {status}."
+    if feedback:
+        body = f"{body} Admin feedback: {feedback}"
     _notify_user(
         landlord_id,
         "listing_updates",
         "Listing review update",
-        f"{title} is now {status}.",
+        body,
         "/landlord/listings",
     )
 

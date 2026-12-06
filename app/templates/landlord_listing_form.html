@@ -11,7 +11,7 @@
 <section class="listing-form-page">
   <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
     <div>
-      <h1>{% if listing %}Edit listing{% else %}Create a listing{% endif %}</h1>
+      <h1>{% if listing_id %}Edit listing{% else %}Create a listing{% endif %}</h1>
       <p class="text-body-secondary mb-0">Add the details students need to decide whether a property fits them. Required fields are marked with an asterisk.</p>
     </div>
     <a class="btn btn-outline-secondary" href="{{ url_for('landlord_listings_view') }}">Back to my listings</a>

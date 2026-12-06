@@ -58,9 +58,11 @@
               <span class="text-body-secondary">Phone:</span> {{ listing.contact_phone | e }}
             </a>
           </div>
+          {% if user.role == "student" %}
           <form class="mt-4" method="post" action="{{ url_for('start_listing_conversation_action', listing_id=listing.id) }}">
             <button class="btn btn-primary" type="submit">Message</button>
           </form>
+          {% endif %}
         </div>
       </section>
     </div>
