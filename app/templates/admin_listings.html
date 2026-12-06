@@ -95,7 +95,7 @@
             </ol>
           </div>
           {% endif %}
-          {% if listing.status in ['pending_review', 'approved'] %}
+          {% if listing.status == 'pending_review' %}
           <form method="post" action="{{ url_for('admin_review_listing_action', listing_id=listing.id) }}" class="border-top pt-3">
             <label class="form-label" for="reason-{{ listing.id }}">Decision reason</label>
             <textarea class="form-control mb-2" id="reason-{{ listing.id }}" name="reason" rows="2" placeholder="Explain any requested changes or rejection."></textarea>
@@ -104,6 +104,12 @@
               <button class="btn btn-warning" name="decision" value="request_changes" type="submit" onclick="this.form.elements.reason.required = true">Request changes</button>
               <button class="btn btn-danger" name="decision" value="reject" type="submit" onclick="this.form.elements.reason.required = true">Reject</button>
             </div>
+          </form>
+          {% elif listing.status == 'approved' %}
+          <form method="post" action="{{ url_for('admin_review_listing_action', listing_id=listing.id) }}" class="border-top pt-3">
+            <label class="form-label" for="reason-{{ listing.id }}">Reason for requesting changes</label>
+            <textarea class="form-control mb-2" id="reason-{{ listing.id }}" name="reason" rows="2" required></textarea>
+            <button class="btn btn-warning" name="decision" value="request_changes" type="submit">Request changes</button>
           </form>
           {% endif %}
         </div>

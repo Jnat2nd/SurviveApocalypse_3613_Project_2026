@@ -172,6 +172,42 @@ class TestAuthenticationEndpoints:
             assert response.status_code == 403
             assert _detail(response) == "admin only"
 
+    @pytest.mark.parametrize("role", ["student", "landlord"])
+    @pytest.mark.parametrize("decision", ["approve", "request_changes", "reject"])
+    def test_non_admin_bearer_token_cannot_review_listings(
+        self, api, role, decision
+    ):
+        listing = api.submit("Admin-only review")
+
+        response = api.transition(
+            listing["id"],
+            decision,
+            api.headers_for(role),
+            reason="This decision must be admin-only.",
+        )
+
+        assert response.status_code == 403
+        assert _detail(response) == "admin only"
+        assert api.status(listing["id"]) == "pending_review"
+
+    def test_non_admin_browser_cannot_submit_review_action(self, api):
+        listing = api.submit("Browser admin-only review")
+        login = api.client.post(
+            "/login",
+            data={"username": "student", "password": "stud-dev"},
+            follow_redirects=False,
+        )
+        assert login.status_code == 303
+
+        response = api.client.post(
+            f"/admin/listings/{listing['id']}/review",
+            data={"decision": "request_changes", "reason": "Not authorized."},
+            follow_redirects=False,
+        )
+
+        assert response.status_code == 401
+        assert api.status(listing["id"]) == "pending_review"
+
     def test_non_api_401_still_renders_sign_in_page(self, client):
         response = client.get("/app")
 
@@ -294,6 +330,48 @@ class TestListingEndpoints:
             follow_redirects=False,
         )
         assert response.status_code == 303
+        assert api.status(listing["id"]) == "changes_requested"
+
+    def test_approved_listing_can_only_be_sent_back_for_changes(self, api):
+        listing = api.submit("Approved Review Actions")
+        approved = api.transition(
+            listing["id"], "approve", api.headers_for("admin")
+        )
+        assert approved.status_code == 200
+
+        login = api.client.post(
+            "/login",
+            data={"username": "admin", "password": "admin-dev"},
+            follow_redirects=False,
+        )
+        assert login.status_code == 303
+
+        page = api.client.get(
+            "/admin/listings", params={"status": "approved"}
+        )
+        assert page.status_code == 200
+        assert 'name="decision" value="request_changes"' in page.text
+        assert 'name="decision" value="approve"' not in page.text
+        assert 'name="decision" value="reject"' not in page.text
+
+        rejected = api.transition(
+            listing["id"],
+            "reject",
+            api.headers_for("admin"),
+            reason="Use request changes instead.",
+        )
+        assert rejected.status_code == 400
+        assert api.status(listing["id"]) == "approved"
+
+        requested = api.client.post(
+            f"/admin/listings/{listing['id']}/review",
+            data={
+                "decision": "request_changes",
+                "reason": "Please verify the updated address.",
+            },
+            follow_redirects=False,
+        )
+        assert requested.status_code == 303
         assert api.status(listing["id"]) == "changes_requested"
 
     def test_api_listing_submission_normalizes_phone(self, api):

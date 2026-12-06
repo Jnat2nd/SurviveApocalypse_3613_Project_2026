@@ -10,7 +10,6 @@ from pydantic import BaseModel, Field, field_validator
 from app.dependencies.auth import ApiAdminDep, ApiUserDep
 from app.services import housing_auth as auth
 from app.services import listings, messaging, notifications
-from app.services import listings, messaging
 from app.services.listings import normalize_listing_amenities
 from app.utilities.phone import normalize_phone
 from app.utilities.security import create_access_token
@@ -126,7 +125,6 @@ def submit_listing(
     return result
 
 
-@router.post("/landlord/listings")
 def submit(body: ListingBody, current_user: ApiUserDep) -> dict[str, Any]:
     return submit_listing(body, current_user)
 
@@ -236,10 +234,28 @@ def transition(
         elif code == "reason_required":
             status_code = 422
         raise HTTPException(status_code=status_code, detail=result.get("error"))
-    if body.action in {"verify", "approve", "reject"}:
+    if body.action in {"verify", "approve", "request_changes", "reject"}:
         background_tasks.add_task(
             notifications.notify_listing_update,
             listing_id,
+            body.reason,
+        )
+    elif body.action == "resubmit":
+        background_tasks.add_task(notifications.notify_new_listing, listing_id)
+    return result
+
+
+@router.get("/listings/{listing_id}/status-history")
+def listing_status_history(
+    listing_id: int,
+    current_user: ApiUserDep,
+) -> dict[str, Any]:
+    result = listings.status_history(current_user.id, listing_id)
+    if not result.get("ok"):
+        code = result.get("code")
+        raise HTTPException(
+            status_code=404 if code == "not_found" else 403,
+            detail=result.get("error"),
         )
     return result
 

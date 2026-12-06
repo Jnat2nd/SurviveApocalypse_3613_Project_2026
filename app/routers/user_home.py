@@ -102,14 +102,6 @@ async def student_listings_view(
     q: str | None = None,
     page: int = Query(default=1, ge=1),
 ):
-    if user.role != "student":
-        return templates.TemplateResponse(
-            request=request,
-            name="listings.html",
-            context={"user": user, "listings": [], "error": "students only", "filters": {}, "allowed_areas": [], "sort_options": [], "amenity_options": [], "result_count": 0},
-            status_code=status.HTTP_403_FORBIDDEN,
-        )
-
     try:
         max_price_value = int(max_price) if max_price not in (None, "") else None
         min_price_value = int(min_price) if min_price not in (None, "") else None
@@ -229,9 +221,6 @@ async def student_listing_detail_view(
     request: Request,
     user: AuthDep,
 ):
-    if user.role != "student":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="students only")
-
     result = listing_service.browse_for_students(user.id)
     if not result.get("ok"):
         raise HTTPException(

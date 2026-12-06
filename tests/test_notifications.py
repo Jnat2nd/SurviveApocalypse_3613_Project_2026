@@ -73,6 +73,105 @@ def test_listing_and_message_events_create_role_specific_notifications(api):
     assert any(item["category"] == "messages" for item in landlord_notifications)
 
 
+def test_admin_feedback_and_landlord_resubmission_create_notifications(
+    api, monkeypatch
+):
+    monkeypatch.setattr(notifications_service, "_deliver", lambda _notification_id: None)
+    review_notifications = []
+    notify_listing_update = notifications_service.notify_listing_update
+
+    def capture_review_notification(listing_id, reason=""):
+        review_notifications.append((listing_id, reason))
+        notify_listing_update(listing_id, reason)
+
+    monkeypatch.setattr(
+        notifications_service,
+        "notify_listing_update",
+        capture_review_notification,
+    )
+    listing = api.submit("Review notification flow")
+
+    admin_login = api.client.post(
+        "/login",
+        data={"username": "admin", "password": "admin-dev"},
+        follow_redirects=False,
+    )
+    assert admin_login.status_code == 303
+    requested = api.client.post(
+        f"/admin/listings/{listing['id']}/review",
+        data={
+            "decision": "request_changes",
+            "reason": "Please update the ownership document.",
+        },
+        follow_redirects=False,
+    )
+    assert requested.status_code == 303
+    assert api.status(listing["id"]) == "changes_requested"
+    assert review_notifications == [
+        (listing["id"], "Please update the ownership document.")
+    ]
+
+    api.client.cookies.clear()
+    landlord_notifications = api.client.get(
+        "/api/notifications",
+        headers=api.headers_for("landlord"),
+    ).json()["notifications"]
+    feedback = next(
+        item
+        for item in landlord_notifications
+        if item["title"] == "Listing review update"
+    )
+    assert feedback["category"] == "listing_updates"
+    assert "Please update the ownership document." in feedback["body"]
+
+    api.client.cookies.clear()
+    landlord_login = api.client.post(
+        "/login",
+        data={"username": "landlord", "password": "land-dev"},
+        follow_redirects=False,
+    )
+    assert landlord_login.status_code == 303
+    resubmitted = api.client.post(
+        f"/landlord/listings/{listing['id']}/status",
+        data={"action": "resubmit"},
+        follow_redirects=False,
+    )
+    assert resubmitted.status_code == 303
+
+    api.client.cookies.clear()
+    admin_notifications = api.client.get(
+        "/api/notifications",
+        headers=api.headers_for("admin"),
+    ).json()["notifications"]
+    assert sum(
+        item["title"] == "Listing needs review" for item in admin_notifications
+    ) >= 2
+
+
+def test_api_changes_requested_notification_includes_admin_reason(api, monkeypatch):
+    monkeypatch.setattr(notifications_service, "_deliver", lambda _notification_id: None)
+    listing = api.submit("API review feedback")
+
+    response = api.transition(
+        listing["id"],
+        "request_changes",
+        api.headers_for("admin"),
+        reason="Please clarify the listed utilities.",
+    )
+    assert response.status_code == 200
+
+    landlord_notifications = api.client.get(
+        "/api/notifications",
+        headers=api.headers_for("landlord"),
+    ).json()["notifications"]
+    feedback = next(
+        item
+        for item in landlord_notifications
+        if item["title"] == "Listing review update"
+    )
+    assert "Please clarify the listed utilities." in feedback["body"]
+
+
 def test_disabled_category_suppresses_its_notification(api):
     admin_headers = api.headers_for("admin")
     response = api.client.put(

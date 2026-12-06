@@ -214,10 +214,10 @@ class TestLifecycleTransitions:
         _assert_result(result, "active", (0, 0, 1, 0))
         assert result["changed"] is True
 
-    def test_approved_can_be_rejected(self):
-        result = apply_action(_row("approved"), "reject")
+    def test_approved_can_request_changes(self):
+        result = apply_action(_row("approved"), "request_changes")
 
-        _assert_result(result, "rejected", (0, 0, 0, 1))
+        _assert_result(result, "changes_requested", (0, 0, 0, 0))
 
     def test_active_to_inactive(self):
         result = apply_action(_row("active"), "deactivate")
@@ -256,6 +256,7 @@ class TestLifecycleTransitions:
             ("pending", "resubmit"),
             ("approved", "verify"),
             ("approved", "approve"),
+            ("approved", "reject"),
             ("approved", "deactivate"),
             ("approved", "resubmit"),
             ("rejected", "verify"),
@@ -603,23 +604,21 @@ class TestSubmitListingService:
             "desk",
             "dishwasher",
             "ensuite",
-            "electricity",
+            "electricity_included",
             "furnished",
             "garden",
             "gym",
             "laundry",
             "parking",
             "river-view",
+            "security",
             "security_cameras",
             "shared-kitchen",
             "shared_bathroom",
             "shared_bedroom",
             "storage",
-            "stove",
             "study_area",
-            "security_cameras",
             "water_included",
-            "electricity_included",
             "utilities_included",
             "wifi",
         }
@@ -731,14 +730,23 @@ class TestBrowseService:
         assert result["ok"] is False
         assert result["code"] == code
 
-    @pytest.mark.parametrize("actor", [None, ADMIN, OWNER])
-    def test_browse_requires_student_role(self, monkeypatch, actor):
+    @pytest.mark.parametrize("actor", [None, {"id": 8, "role": "guest"}])
+    def test_browse_rejects_unknown_roles(self, monkeypatch, actor):
         _patch_listings(monkeypatch, actor, FakeSession([]))
         actor_id = (actor or {}).get("id", 999)
 
         result = listings.browse_for_students(actor_id)
 
         assert result == {"ok": False, "error": "students only"}
+
+    @pytest.mark.parametrize("actor", [ADMIN, OWNER])
+    def test_admin_and_landlord_can_browse_student_listings(self, monkeypatch, actor):
+        _patch_listings(monkeypatch, actor, FakeSession([_listing(status="active")]))
+
+        result = listings.browse_for_students(actor["id"])
+
+        assert result["ok"] is True
+        assert len(result["listings"]) == 1
 
     def test_provisional_student_is_not_blocked(self, monkeypatch):
         provisional = {

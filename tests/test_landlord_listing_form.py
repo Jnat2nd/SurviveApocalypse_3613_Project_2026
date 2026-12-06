@@ -98,9 +98,9 @@ def test_landlord_can_open_the_listing_form(client):
     assert "6. Proof of ownership" in response.text
     assert 'name="amenities" value="wifi"' in response.text
     assert 'name="amenities" value="security_cameras"' in response.text
-    assert 'name="amenities" value="water"' in response.text
-    assert 'name="amenities" value="stove"' in response.text
-    assert 'name="amenities" value="electricity"' in response.text
+    assert 'name="amenities" value="water_included"' in response.text
+    assert 'name="amenities" value="security"' in response.text
+    assert 'name="amenities" value="electricity_included"' in response.text
     assert 'name="amenities" value="shared_bathroom"' in response.text
     assert 'name="amenities" value="shared_bedroom"' in response.text
     assert 'name="utilities_included"' in response.text
@@ -221,8 +221,8 @@ def test_edit_can_remove_existing_photo_and_append_new_upload(
             contact_phone="555-0100",
             contact_email="landlord@example.com",
             photos="keep.jpg,remove.jpg",
-            status="pending",
-            flag_pending=1,
+            status="changes_requested",
+            flag_pending=0,
             flag_verified=0,
             flag_active=0,
             flag_rejected=0,
@@ -332,11 +332,11 @@ def test_landlord_can_correct_a_listing_requested_for_changes(
 
     client.cookies.clear()
     _sign_in(client, "landlord2", "land-dev")
+    listings_page = client.get("/landlord/listings")
+    assert "Update and resubmit" in listings_page.text
+    assert "Please correct the property address." in listings_page.text
     edit_page = client.get(f"/landlord/listings/{listing.id}/edit")
     assert edit_page.status_code == 200
-    assert "Please correct the property address." in client.get(
-        "/landlord/listings"
-    ).text
     assert "12 Oak Street" in edit_page.text
     assert photo_name in edit_page.text
     assert document_name in edit_page.text
@@ -358,6 +358,24 @@ def test_landlord_can_correct_a_listing_requested_for_changes(
     assert updated.status == "pending_review"
     assert updated.photos == ""
     assert updated.ownership_documents == ""
+
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "landlord2@example.com", "password": "land-dev"},
+    )
+    history_response = client.get(
+        f"/api/listings/{listing.id}/status-history",
+        headers={"Authorization": f"Bearer {login.json()['access_token']}"},
+    )
+    assert history_response.status_code == 200
+    assert [
+        (entry["action"], entry["from_status"], entry["to_status"])
+        for entry in history_response.json()["history"]
+    ] == [
+        ("submit", None, "pending_review"),
+        ("request_changes", "pending_review", "changes_requested"),
+        ("resubmit", "changes_requested", "pending_review"),
+    ]
 
 
 def test_form_submission_reuses_shared_listing_submitter(monkeypatch, client, isolated_upload_dir):
