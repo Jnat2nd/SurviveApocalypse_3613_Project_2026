@@ -1,0 +1,52 @@
+{# OneSignal Web SDK. Included once by authenticated-base.html, so every signed-in page
+   links this browser to the current user via OneSignal.login(user.id). #}
+{% if onesignal_app_id() %}
+<script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
+{% endif %}
+<script>
+(() => {
+  const appId = {{ onesignal_app_id() | tojson }};
+  window.OneSignalDeferred = window.OneSignalDeferred || [];
+
+  // Pages await this promise; it resolves with the OneSignal object once the
+  // SDK is initialised and the browser is linked to the signed-in user.
+  window.oneSignalReady = new Promise((resolve, reject) => {
+    if (!appId) {
+      reject(new Error("Push notifications are not configured on this server."));
+      return;
+    }
+    window.OneSignalDeferred.push(async (OneSignal) => {
+      try {
+        await OneSignal.init({
+          appId: appId,
+          serviceWorkerPath: "service-worker.js",
+          serviceWorkerParam: { scope: "/" },
+          allowLocalhostAsSecureOrigin: true,
+          notifyButton: { enable: false },
+        });
+        await OneSignal.login({{ user.id | string | tojson }});
+        resolve(OneSignal);
+      } catch (error) {
+        reject(error);
+      }
+    });
+  });
+  window.oneSignalReady.catch(() => {});
+
+  // Unlink this browser from the user before signing out, so a shared device
+  // stops receiving the previous person's notifications.
+  document.addEventListener("click", async (event) => {
+    const link = event.target.closest("[data-signout]");
+    if (!link) return;
+    event.preventDefault();
+    const wait = (ms) => new Promise((_, reject) => setTimeout(reject, ms));
+    try {
+      const OneSignal = await Promise.race([window.oneSignalReady, wait(2000)]);
+      await Promise.race([OneSignal.logout(), wait(2000)]);
+    } catch (error) {
+      /* sign out anyway */
+    }
+    window.location.href = link.href;
+  });
+})();
+</script>

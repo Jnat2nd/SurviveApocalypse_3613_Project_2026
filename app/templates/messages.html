@@ -1,0 +1,599 @@
+{% extends "authenticated-base.html" %}
+{% block title %}Messages · NestLink{% endblock %}
+
+{% block subpage_content %}
+<section class="messages-page" aria-label="Messages">
+  <aside class="messages-sidebar">
+    <div class="messages-sidebar-heading">
+      <div>
+        <p class="messages-eyebrow">NestLink inbox</p>
+        <h1>Messages</h1>
+      </div>
+      <span class="messages-count">{{ conversations | length }}</span>
+    </div>
+
+    <label class="messages-search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m16 16 4 4"></path></svg>
+      <span class="visually-hidden">Search conversations</span>
+      <input id="conversation-search" type="search" placeholder="Search conversations" autocomplete="off">
+    </label>
+
+    {% if user.role == "admin" %}
+    <details class="messages-new-conversation">
+      <summary>Start a conversation</summary>
+      <form method="post" action="{{ url_for('start_message_action') }}">
+        <label class="form-label" for="recipient-id">Choose a user</label>
+        <select class="form-select" id="recipient-id" name="recipient_id" required>
+          <option value="">Select a recipient</option>
+          {% for contact in admin_contacts %}
+          <option value="{{ contact.id }}">{{ contact.label | e }} · {{ contact.role | title | e }}</option>
+          {% endfor %}
+        </select>
+        <label class="form-label mt-3" for="admin-message">Message</label>
+        <textarea class="form-control" id="admin-message" name="body" rows="3" maxlength="5000" required></textarea>
+        <button class="btn btn-primary w-100 mt-3" type="submit">Send message</button>
+      </form>
+    </details>
+    {% endif %}
+
+    <div class="messages-list-heading">
+      <h2>Recent conversations</h2>
+      {% if conversations %}<span>{{ conversations | length }}</span>{% endif %}
+    </div>
+
+    <nav class="messages-conversation-list" aria-label="Conversations">
+      {% if conversations %}
+      {% for item in conversations %}
+      <div class="conversation-row">
+        <a class="conversation-item {% if conversation and conversation.id == item.id %}is-selected{% endif %}"
+           href="{{ url_for('message_thread_view', conversation_id=item.id) }}"
+           data-conversation-search="{{ (item.other_user_label ~ ' ' ~ item.other_user_role ~ ' ' ~ (item.listing_title or '') ~ ' ' ~ item.last_message) | lower | e }}"
+           {% if conversation and conversation.id == item.id %}aria-current="page"{% endif %}>
+          <span class="conversation-avatar" aria-hidden="true">{{ (item.listing_title or item.other_user_label)[:1] | upper | e }}</span>
+          <span class="conversation-summary">
+            <span class="conversation-line">
+              <span class="conversation-name">{{ item.listing_title | e if item.listing_title else item.other_user_label | e }}</span>
+              <time class="conversation-time" datetime="{{ item.last_message_at | e }}" data-chat-time>{{ item.last_message_at | e }}</time>
+            </span>
+            <span class="conversation-context">{{ item.other_user_label | e }} · {{ item.other_user_role | title | e }}</span>
+            <span class="conversation-preview">{% if item.last_message_attachment %}📎 {% endif %}{{ item.last_message | e if item.last_message else "Attachment" if item.last_message_attachment else "Conversation started" }}</span>
+          </span>
+          {% if item.unread_count %}
+          <span class="conversation-unread" aria-label="{{ item.unread_count }} unread messages">{{ item.unread_count }}</span>
+          {% endif %}
+        </a>
+        <form class="conversation-delete-form" method="post" action="{{ url_for('delete_conversation_action', conversation_id=item.id) }}"
+              onsubmit="return confirm('Delete this conversation from your inbox? The other participant will still have their chat history.')">
+          <button class="conversation-delete-button" type="submit" aria-label="Delete conversation with {{ item.other_user_label | e }}" title="Delete conversation">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18m-2 0-.9 14H5.9L5 6m4 0V4h6v2m-5 4v6m4-6v6"></path></svg>
+          </button>
+        </form>
+      </div>
+      {% endfor %}
+      <p class="messages-search-empty" hidden>No conversations match your search.</p>
+      {% else %}
+      <div class="messages-list-empty">
+        <span class="messages-empty-mark" aria-hidden="true">···</span>
+        <p>No conversations yet</p>
+        <span>Start from a listing or wait for a new message.</span>
+      </div>
+      {% endif %}
+    </nav>
+  </aside>
+
+  <section class="messages-chat" aria-label="Conversation">
+    {% if conversation %}
+    <header class="chat-header">
+      <div class="chat-person">
+        <span class="conversation-avatar chat-avatar" aria-hidden="true">{{ (conversation.listing_title or conversation.other_user_label)[:1] | upper | e }}</span>
+        <div>
+          <h2>{{ conversation.listing_title | e if conversation.listing_title else conversation.other_user_label | e }}</h2>
+          <p>
+            {% if conversation.listing_title %}
+            {{ conversation.other_user_label | e }} · {{ conversation.other_user_role | title | e }}
+            {% else %}
+            {{ conversation.other_user_role | title | e }} · Private conversation
+            {% endif %}
+          </p>
+        </div>
+      </div>
+
+      <a class="chat-header-action" href="{{ url_for('messages_inbox_view') }}" aria-label="Back to inbox">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m7 7-7-7 7-7"></path></svg>
+        <span>Inbox</span>
+      </a>
+    </header>
+
+    <div class="chat-history" id="chat-history" aria-live="polite">
+      {% if conversation.messages %}
+      <div class="chat-day-divider"><span>Conversation</span></div>
+      {% for message in conversation.messages %}
+      <article class="chat-message {% if message.sender_id == user.id %}is-own{% else %}is-theirs{% endif %}">
+        {% if message.sender_id != user.id %}
+        <span class="conversation-avatar chat-message-avatar" aria-hidden="true">{{ conversation.other_user_label[:1] | upper | e }}</span>
+        {% endif %}
+        <div class="chat-message-content">
+          {% if message.sender_id != user.id %}
+          <span class="chat-sender">{{ conversation.other_user_label | e }}</span>
+          {% endif %}
+          <div class="chat-bubble">
+            {% if message.body %}
+            <p>{{ message.body | e }}</p>
+            {% endif %}
+            {% if message.attachment_url %}
+            <div class="chat-attachment">
+              {% if message.attachment_content_type.startswith("image/") %}
+              <a href="{{ message.attachment_url }}" target="_blank" rel="noopener">
+                <img src="{{ message.attachment_url }}" alt="{{ message.attachment_name | e }}" loading="lazy">
+              </a>
+              {% elif message.attachment_content_type.startswith("video/") %}
+              <video controls preload="metadata">
+                <source src="{{ message.attachment_url }}" type="{{ message.attachment_content_type | e }}">
+                Your browser does not support video playback.
+              </video>
+              {% elif message.attachment_content_type.startswith("audio/") %}
+              <audio controls preload="metadata">
+                <source src="{{ message.attachment_url }}" type="{{ message.attachment_content_type | e }}">
+                Your browser does not support audio playback.
+              </audio>
+              {% else %}
+              <a class="chat-file-attachment" href="{{ message.attachment_url }}">
+                <span class="chat-file-icon" aria-hidden="true">FILE</span>
+                <span>
+                  <strong>{{ message.attachment_name | e }}</strong>
+                  <small>{{ (message.attachment_size / 1024) | round(0) | int }} KB · Download</small>
+                </span>
+              </a>
+              {% endif %}
+            </div>
+            {% endif %}
+          </div>
+          <div class="chat-message-meta">
+            <time datetime="{{ message.created_at | e }}" data-chat-time>{{ message.created_at | e }}</time>
+            {% if message.sender_id == user.id %}
+            {% if message.read_at %}
+            <span class="chat-read-mark" title="Read">✓✓ Read</span>
+            {% elif message.delivered_at %}
+            <span class="chat-delivered-mark" title="Delivered">✓✓ Delivered</span>
+            {% else %}
+            <span title="Sent">✓ Sent</span>
+            {% endif %}
+            {% endif %}
+          </div>
+        </div>
+      </article>
+      {% endfor %}
+      {% else %}
+      <div class="chat-empty-state">
+        <span class="chat-empty-avatar">{{ conversation.other_user_label[:1] | upper | e }}</span>
+        <h3>Say hello to {{ conversation.other_user_label | e }}</h3>
+        <p>Start the conversation about {% if conversation.listing_title %}{{ conversation.listing_title | e }}{% else %}your message{% endif %}.</p>
+      </div>
+      {% endif %}
+      <div class="chat-header-actions">
+        <span class="chat-live-status" id="chat-live-status" role="status" aria-live="polite">Connecting…</span>
+        <a class="chat-header-action" href="{{ url_for('messages_inbox_view') }}" aria-label="Back to inbox">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m7 7-7-7 7-7"></path></svg>
+          <span>Inbox</span>
+        </a>
+      </div>
+    </header>
+
+    {% include "_chat_history.html" %}
+
+    <div class="chat-message-context-menu" id="chat-message-context-menu"
+         role="menu" aria-label="Message options" hidden>
+      <button type="button" role="menuitem" data-delete-scope="me">Delete for me</button>
+      <button type="button" role="menuitem" data-delete-scope="everyone">Delete for everyone</button>
+    </div>
+
+    <form class="chat-composer" method="post" enctype="multipart/form-data" action="{{ url_for('send_message_action', conversation_id=conversation.id) }}">
+      <label class="visually-hidden" for="reply-message">Write a message</label>
+      <textarea id="reply-message" name="body" rows="1" maxlength="5000" placeholder="Write a message…"></textarea>
+      <div class="chat-composer-footer">
+        <div class="chat-composer-tools">
+          <label class="chat-attach-button" for="chat-attachment" title="Attach a file">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21.4 11.1-8.5 8.5a5 5 0 0 1-7.1-7.1l9.2-9.2a3.3 3.3 0 0 1 4.7 4.7l-9.2 9.2a1.7 1.7 0 0 1-2.4-2.4l8.5-8.5"></path></svg>
+            <span class="visually-hidden">Attach file</span>
+          </label>
+          <input class="visually-hidden" id="chat-attachment" name="attachment" type="file" accept=".jpg,.jpeg,.png,.webp,.mp4,.webm,.ogg,.m4a,.pdf,.docx">
+          <button class="chat-record-button" id="voice-record-button" type="button" aria-label="Record a voice note" title="Record a voice note">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"></rect><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"></path></svg>
+            <span>Voice note</span>
+          </button>
+          <button class="chat-record-button chat-record-stop" id="voice-stop-button" type="button" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"></rect></svg>
+            <span>Stop</span>
+          </button>
+          <button class="chat-emoji-toggle" type="button" aria-label="Choose an emoji" aria-expanded="false" aria-controls="chat-emoji-picker">☺</button>
+          <span id="chat-attachment-name" class="chat-attachment-name" aria-live="polite"></span>
+        </div>
+        <button type="submit" aria-label="Send message">
+          <span>Send</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"></path><path d="M22 2 11 13"></path></svg>
+        </button>
+      </div>
+      <div class="voice-note-status" id="voice-note-status" aria-live="polite"></div>
+      <div class="voice-note-preview" id="voice-note-preview" hidden>
+        <audio id="voice-note-audio" controls></audio>
+        <button class="voice-note-discard" id="voice-note-discard" type="button">Remove recording</button>
+      </div>
+    </form>
+    <div class="chat-emoji-picker" id="chat-emoji-picker" hidden aria-label="Choose an emoji">
+      {% for emoji in ["😀", "😃", "😄", "😊", "😍", "🥰", "😂", "🙂", "😉", "🤔", "👍", "👋", "🙏", "🎉", "❤️", "🏠"] %}
+      <button type="button" class="chat-emoji" data-emoji="{{ emoji }}" aria-label="Insert {{ emoji }}">{{ emoji }}</button>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="chat-welcome">
+      <div class="chat-welcome-art" aria-hidden="true">
+        <span class="welcome-bubble welcome-bubble-one"></span>
+        <span class="welcome-bubble welcome-bubble-two"></span>
+        <span class="welcome-dot"></span>
+      </div>
+      <p class="messages-eyebrow">A little closer to home</p>
+      <h2>Your conversations, all in one place.</h2>
+      <p>
+        {% if user.role == "student" %}
+        Choose a conversation or message a landlord from any active listing.
+        {% elif user.role == "landlord" %}
+        Choose a conversation to reply to a student interested in your listing.
+        {% else %}
+        Choose a conversation or start a private message with a user.
+        {% endif %}
+      </p>
+    </div>
+    {% endif %}
+  </section>
+</section>
+{% endblock %}
+
+{% block subpage_scripts %}
+<script>
+  const searchInput = document.getElementById("conversation-search");
+  if (searchInput) {
+    const conversationItems = [...document.querySelectorAll(".conversation-item")];
+    const noMatches = document.querySelector(".messages-search-empty");
+    searchInput.addEventListener("input", () => {
+      const query = searchInput.value.trim().toLocaleLowerCase();
+      let visibleCount = 0;
+      conversationItems.forEach((item) => {
+        const matches = item.dataset.conversationSearch.includes(query);
+        item.closest(".conversation-row").hidden = !matches;
+        visibleCount += Number(matches);
+      });
+      if (noMatches) noMatches.hidden = visibleCount > 0;
+    });
+  }
+
+  document.querySelectorAll("[data-chat-time]").forEach((time) => {
+    const date = new Date(time.dateTime);
+    if (!Number.isNaN(date.getTime())) {
+      time.textContent = date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    }
+  });
+  const formatChatTimes = (root) => {
+    root.querySelectorAll("[data-chat-time]").forEach((time) => {
+      const date = new Date(time.dateTime);
+      if (!Number.isNaN(date.getTime())) {
+        time.textContent = date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      }
+    });
+  };
+  formatChatTimes(document);
+
+  const chatHistory = document.getElementById("chat-history");
+  if (chatHistory) chatHistory.scrollTop = chatHistory.scrollHeight;
+
+
+  const liveStatus = document.getElementById("chat-live-status");
+  if (chatHistory && liveStatus) {
+    let updateInProgress = false;
+    let updatePending = false;
+    let stopped = false;
+    let state = [...chatHistory.querySelectorAll(".chat-message")].map((message) => {
+      const status = message.querySelector("[data-message-status]");
+      return `${message.dataset.messageId}:${status?.className ?? ""}:${status?.textContent ?? ""}`;
+    }).join("|");
+
+    const updateConversation = async () => {
+      if (document.hidden || stopped) return;
+      if (updateInProgress) {
+        updatePending = true;
+        return;
+      }
+      updatePending = false;
+      updateInProgress = true;
+      try {
+        const response = await fetch(chatHistory.dataset.updatesUrl, {
+          headers: { Accept: "text/html" },
+          cache: "no-store",
+        });
+        if (response.status === 401 || response.status === 404) {
+          stopped = true;
+          liveStatus.textContent = response.status === 401
+            ? "Session expired"
+            : "Conversation unavailable";
+          return;
+        }
+        if (!response.ok) throw new Error(`Message update failed (${response.status})`);
+
+        const documentFragment = new DOMParser().parseFromString(
+          await response.text(),
+          "text/html",
+        );
+        const updatedHistory = documentFragment.getElementById("chat-history");
+        if (!updatedHistory) throw new Error("Message update response was missing chat history");
+
+        const updatedState = [...updatedHistory.querySelectorAll(".chat-message")].map((message) => {
+          const status = message.querySelector("[data-message-status]");
+          return `${message.dataset.messageId}:${status?.className ?? ""}:${status?.textContent ?? ""}`;
+        }).join("|");
+        if (updatedState !== state) {
+          const wasNearBottom = chatHistory.scrollHeight - chatHistory.scrollTop - chatHistory.clientHeight < 80;
+          const currentMessages = new Map(
+            [...chatHistory.querySelectorAll(".chat-message")].map((message) => [message.dataset.messageId, message]),
+          );
+          const updatedMessages = [...updatedHistory.querySelectorAll(".chat-message")];
+          const updatedIds = new Set(updatedMessages.map((message) => message.dataset.messageId));
+          const newMessages = updatedMessages.filter((message) => !currentMessages.has(message.dataset.messageId));
+          for (const [messageId, currentMessage] of currentMessages) {
+            if (!updatedIds.has(messageId)) currentMessage.remove();
+          }
+          if (newMessages.length) {
+            chatHistory.querySelector(".chat-empty-state")?.remove();
+            if (!chatHistory.querySelector(".chat-day-divider")) {
+              const divider = updatedHistory.querySelector(".chat-day-divider");
+              if (divider) chatHistory.append(divider.cloneNode(true));
+            }
+          } else if (!updatedMessages.length) {
+            chatHistory.querySelectorAll(".chat-message, .chat-day-divider").forEach((message) => message.remove());
+            const emptyState = updatedHistory.querySelector(".chat-empty-state");
+            if (emptyState && !chatHistory.querySelector(".chat-empty-state")) {
+              chatHistory.append(emptyState.cloneNode(true));
+            }
+          }
+          for (const updatedMessage of updatedMessages) {
+            const currentMessage = currentMessages.get(updatedMessage.dataset.messageId);
+            if (!currentMessage) {
+              chatHistory.append(updatedMessage.cloneNode(true));
+              continue;
+            }
+            const currentStatus = currentMessage.querySelector("[data-message-status]");
+            const updatedStatus = updatedMessage.querySelector("[data-message-status]");
+            if (currentStatus && updatedStatus) {
+              currentStatus.className = updatedStatus.className;
+              currentStatus.title = updatedStatus.title;
+              currentStatus.textContent = updatedStatus.textContent;
+            }
+          }
+          formatChatTimes(chatHistory);
+          state = updatedState;
+          if (wasNearBottom) chatHistory.scrollTop = chatHistory.scrollHeight;
+        }
+        liveStatus.textContent = "Live";
+      } catch (error) {
+        liveStatus.textContent = "Reconnecting…";
+        console.error("Could not refresh conversation messages.", error);
+      } finally {
+        updateInProgress = false;
+        if (updatePending && !document.hidden && !stopped) updateConversation();
+      }
+    };
+
+    const messageMenu = document.getElementById("chat-message-context-menu");
+    if (messageMenu) {
+      let selectedMessage;
+      const closeMessageMenu = () => {
+        messageMenu.hidden = true;
+        selectedMessage = undefined;
+      };
+      const openMessageMenu = (message, x, y) => {
+        selectedMessage = message;
+        messageMenu.hidden = false;
+        const bounds = messageMenu.getBoundingClientRect();
+        messageMenu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - bounds.width - 8))}px`;
+        messageMenu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - bounds.height - 8))}px`;
+        messageMenu.querySelector("button")?.focus();
+      };
+
+      chatHistory.addEventListener("contextmenu", (event) => {
+        const message = event.target.closest(".chat-message.is-own");
+        if (!message) {
+          closeMessageMenu();
+          return;
+        }
+        event.preventDefault();
+        openMessageMenu(message, event.clientX, event.clientY);
+      });
+      document.addEventListener("click", (event) => {
+        if (!messageMenu.contains(event.target)) closeMessageMenu();
+      });
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") closeMessageMenu();
+      });
+      messageMenu.addEventListener("click", async (event) => {
+        const button = event.target.closest("[data-delete-scope]");
+        if (!button || !selectedMessage) return;
+        const scope = button.dataset.deleteScope;
+        if (scope === "everyone" && !window.confirm("Delete this message for everyone? This cannot be undone.")) {
+          closeMessageMenu();
+          return;
+        }
+
+        const deleteUrl = selectedMessage.dataset.deleteUrl;
+        messageMenu.querySelectorAll("button").forEach((item) => {
+          item.disabled = true;
+        });
+        liveStatus.textContent = "Deleting…";
+        try {
+          const response = await fetch(deleteUrl, {
+            method: "POST",
+            headers: {
+              Accept: "application/json",
+              "Content-Type": "application/x-www-form-urlencoded",
+            },
+            body: new URLSearchParams({ scope }),
+          });
+          if (!response.ok) throw new Error(`Message deletion failed (${response.status})`);
+          closeMessageMenu();
+          await updateConversation();
+        } catch (error) {
+          liveStatus.textContent = "Could not delete message";
+          console.error("Could not delete chat message.", error);
+          closeMessageMenu();
+        } finally {
+          messageMenu.querySelectorAll("button").forEach((item) => {
+            item.disabled = false;
+          });
+        }
+      });
+    }
+
+    window.setInterval(updateConversation, 5000);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) updateConversation();
+    });
+    updateConversation();
+  }
+
+  const messageInput = document.getElementById("reply-message");
+  const emojiToggle = document.querySelector(".chat-emoji-toggle");
+  const emojiPicker = document.getElementById("chat-emoji-picker");
+  if (messageInput && emojiToggle && emojiPicker) {
+    emojiToggle.addEventListener("click", () => {
+      const opening = emojiPicker.hidden;
+      emojiPicker.hidden = !opening;
+      emojiToggle.setAttribute("aria-expanded", String(opening));
+    });
+    emojiPicker.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-emoji]");
+      if (!button) return;
+      const start = messageInput.selectionStart;
+      const end = messageInput.selectionEnd;
+      messageInput.setRangeText(button.dataset.emoji, start, end, "end");
+      messageInput.focus();
+      emojiPicker.hidden = true;
+      emojiToggle.setAttribute("aria-expanded", "false");
+    });
+  }
+
+  const attachmentInput = document.getElementById("chat-attachment");
+  const attachmentName = document.getElementById("chat-attachment-name");
+  if (attachmentInput && attachmentName) {
+    attachmentInput.addEventListener("change", () => {
+      attachmentName.textContent = attachmentInput.files[0]?.name ?? "";
+    });
+  }
+
+  const recordButton = document.getElementById("voice-record-button");
+  const stopButton = document.getElementById("voice-stop-button");
+  const voiceStatus = document.getElementById("voice-note-status");
+  const voicePreview = document.getElementById("voice-note-preview");
+  const voiceAudio = document.getElementById("voice-note-audio");
+  const discardVoiceButton = document.getElementById("voice-note-discard");
+  const composerForm = document.querySelector(".chat-composer");
+  if (recordButton && stopButton && voiceStatus && voicePreview && voiceAudio && discardVoiceButton && attachmentInput && attachmentName && composerForm) {
+    let recorder;
+    let microphoneStream;
+    let voiceChunks = [];
+    let voicePreviewUrl;
+    let recordingStartedAt;
+    let recordingTimer;
+
+    const resetVoicePreview = () => {
+      if (voicePreviewUrl) URL.revokeObjectURL(voicePreviewUrl);
+      voicePreviewUrl = undefined;
+      voiceAudio.removeAttribute("src");
+      voiceAudio.load();
+      voicePreview.hidden = true;
+      attachmentInput.value = "";
+      attachmentName.textContent = "";
+    };
+
+    recordButton.addEventListener("click", async () => {
+      if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+        voiceStatus.textContent = "Voice recording is not supported by this browser.";
+        return;
+      }
+
+      resetVoicePreview();
+      voiceStatus.textContent = "Requesting microphone access…";
+      try {
+        microphoneStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const supportedTypes = [
+          "audio/webm;codecs=opus",
+          "audio/ogg;codecs=opus",
+          "audio/mp4",
+        ];
+        const mimeType = supportedTypes.find((type) => MediaRecorder.isTypeSupported(type));
+        recorder = new MediaRecorder(microphoneStream, mimeType ? { mimeType } : undefined);
+        voiceChunks = [];
+        recorder.addEventListener("dataavailable", (event) => {
+          if (event.data.size) voiceChunks.push(event.data);
+        });
+        recorder.addEventListener("stop", () => {
+          clearInterval(recordingTimer);
+          microphoneStream?.getTracks().forEach((track) => track.stop());
+          const blob = new Blob(voiceChunks, { type: recorder.mimeType || "audio/webm" });
+          if (!blob.size) {
+            voiceStatus.textContent = "No audio was recorded. Try recording again.";
+            recordButton.hidden = false;
+            stopButton.hidden = true;
+            return;
+          }
+          if (blob.size > 10 * 1024 * 1024) {
+            voiceStatus.textContent = "That voice note is over the 10 MB limit. Record a shorter note.";
+            recordButton.hidden = false;
+            stopButton.hidden = true;
+            return;
+          }
+          const baseType = blob.type.split(";")[0].toLowerCase();
+          const extension = baseType === "audio/ogg" ? "ogg" : baseType === "audio/mp4" ? "m4a" : "webm";
+          const file = new File([blob], `voice-note-${Date.now()}.${extension}`, { type: baseType });
+          const transfer = new DataTransfer();
+          transfer.items.add(file);
+          attachmentInput.files = transfer.files;
+          attachmentName.textContent = file.name;
+          voicePreviewUrl = URL.createObjectURL(blob);
+          voiceAudio.src = voicePreviewUrl;
+          voicePreview.hidden = false;
+          voiceStatus.textContent = "Voice note ready. Send it with your message.";
+          recordButton.hidden = false;
+          stopButton.hidden = true;
+        });
+        recorder.start(500);
+        recordingStartedAt = Date.now();
+        recordButton.hidden = true;
+        stopButton.hidden = false;
+        voiceStatus.textContent = "Recording · 0:00";
+        recordingTimer = setInterval(() => {
+          const seconds = Math.floor((Date.now() - recordingStartedAt) / 1000);
+          voiceStatus.textContent = `Recording · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+        }, 500);
+      } catch (error) {
+        microphoneStream?.getTracks().forEach((track) => track.stop());
+        voiceStatus.textContent = error.name === "NotAllowedError"
+          ? "Microphone access was denied. Allow microphone access to record a voice note."
+          : "Could not start recording. Check that a microphone is available.";
+      }
+    });
+
+    stopButton.addEventListener("click", () => {
+      if (recorder?.state === "recording") recorder.stop();
+    });
+
+    discardVoiceButton.addEventListener("click", () => {
+      resetVoicePreview();
+      voiceStatus.textContent = "Voice note removed.";
+    });
+
+    composerForm.addEventListener("submit", (event) => {
+      if (!messageInput.value.trim() && !attachmentInput.files.length) {
+        event.preventDefault();
+        voiceStatus.textContent = "Write a message, attach a file, or record a voice note.";
+      }
+    });
+  }
+</script>
+{% endblock %}

@@ -19,6 +19,38 @@
     </select>
   </form>
 
+  <section class="card border-0 shadow-sm mb-4 listings-filter-panel">
+    <div class="card-body p-4">
+      <div class="mb-3">
+        <p class="text-uppercase small fw-semibold text-body-secondary mb-1">Narrow the list</p>
+        <h2 class="h5 mb-0">Filter listings</h2>
+      </div>
+      <form class="row g-3 align-items-end" method="get" action="{{ url_for('admin_listings_view') }}">
+        <div class="col-sm-6 col-lg-4">
+          <label class="form-label fw-semibold" for="status">Status</label>
+          <select class="form-select" id="status" name="status">
+            {% for option in status_options %}
+            <option value="{{ option.value | e }}" {% if filters.status == option.value %}selected{% endif %}>{{ option.label | e }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-sm-6 col-lg-4">
+          <label class="form-label fw-semibold" for="area">Area</label>
+          <select class="form-select" id="area" name="area">
+            <option value="" {% if not filters.area %}selected{% endif %}>Any area</option>
+            {% for option in allowed_areas %}
+            <option value="{{ option.value | e }}" {% if filters.area == option.value %}selected{% endif %}>{{ option.label | e }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-12 d-flex flex-wrap gap-2 pt-1">
+          <button class="btn btn-primary" type="submit">Apply filters</button>
+          <a class="btn btn-outline-secondary" href="{{ url_for('admin_listings_view') }}">Clear filters</a>
+        </div>
+      </form>
+    </div>
+  </section>
+
   {% if listings %}
   <div class="row g-3">
     {% for listing in listings %}

@@ -1,0 +1,860 @@
+diff --git a/.env.example b/.env.example
+index 0501790..c9e979d 100644
+--- a/.env.example
++++ b/.env.example
+@@ -4,3 +4,8 @@ ENV="development"
+ APP_PORT=5000
+ # Ops console at /config — leave empty to disable the panel
+ CONFIG_PASSWORD=""
++# OneSignal push notifications (https://dashboard.onesignal.com)
++ONESIGNAL_APP_ID=""
++ONESIGNAL_REST_API_KEY=""
++# Public URL of the site, e.g. https://student-accommodation.onrender.com
++APP_BASE_URL=""
+diff --git a/README.md b/README.md
+index 4b5751b..abba795 100644
+--- a/README.md
++++ b/README.md
+@@ -50,9 +50,9 @@ Conversation deletion is participant-specific: it hides the conversation and its
+ 
+ Signed-in users can manage notification categories and browser subscriptions from **Notifications**. Chat messages notify the other participant, listing submissions notify admins, listing review decisions notify landlords, and support requests notify admins. Support requests are available in the admin **Support requests** inbox.
+ 
+-The app uses the Web Push protocol and requires HTTPS (localhost is allowed for development). Configure `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` in the deployment environment. `VAPID_PRIVATE_KEY` may be a PEM value or a path to a PEM file. The generated local private key is stored in the ignored `.vapid_private.pem`; never commit or share it. The public key may be shared with clients. Configure an independent key pair for each environment.
++Push delivery uses [OneSignal](https://onesignal.com). Create a OneSignal app (Web Push), then set `ONESIGNAL_APP_ID`, `ONESIGNAL_REST_API_KEY` and `APP_BASE_URL` (the public https URL of the site) in the deployment environment. The REST API key is a secret: never commit it. Use a separate OneSignal app for each environment (localhost is allowed for development). Browsers are linked to users with `OneSignal.login(<user id>)` on every signed-in page, and the server targets users by that external id.
+ 
+-The API exposes `/api/notifications/preferences`, `/api/notifications/subscriptions`, `/api/notifications/public-key`, and `/api/notifications` for user settings, browser registration, and notification history. Push delivery runs after the main response so push service latency does not block the originating operation.
++The API exposes `/api/notifications/preferences` and `/api/notifications` for user settings and notification history; browser registration is handled by the OneSignal SDK. Push delivery runs after the main response so push service latency does not block the originating operation.
+ 
+ ## Student brief
+ 
+diff --git a/app/config.py b/app/config.py
+index e08be34..47177cb 100644
+--- a/app/config.py
++++ b/app/config.py
+@@ -107,9 +107,10 @@ class Settings(BaseSettings):
+     db_additional_overflow: int = 10
+     db_pool_timeout: int = 10
+     db_pool_recycle: int = 10
+-    vapid_public_key: str = ""
+-    vapid_private_key: str = ""
+-    vapid_subject: str = "mailto:admin@example.com"
++    onesignal_app_id: str = ""
++    onesignal_rest_api_key: str = ""
++    # Public https URL of this site (used to build click-through links).
++    app_base_url: str = ""
+ 
+     @field_validator("app_port", mode="before")
+     @classmethod
+diff --git a/app/models/__init__.py b/app/models/__init__.py
+index 358ae9d..9bfaa11 100644
+--- a/app/models/__init__.py
++++ b/app/models/__init__.py
+@@ -9,7 +9,6 @@ from app.models.message import Message
+ from app.models.notification import (
+     Notification,
+     NotificationPreference,
+-    PushSubscription,
+     SupportRequest,
+ )
+ from app.models.user import User
+@@ -21,7 +20,6 @@ __all__ = [
+     "Message",
+     "Notification",
+     "NotificationPreference",
+-    "PushSubscription",
+     "SupportRequest",
+     "User",
+ ]
+diff --git a/app/models/notification.py b/app/models/notification.py
+index 6b2d17a..69bf6dc 100644
+--- a/app/models/notification.py
++++ b/app/models/notification.py
+@@ -1,15 +1,6 @@
+ from sqlmodel import Field, SQLModel
+ 
+ 
+-class PushSubscription(SQLModel, table=True):
+-    id: int | None = Field(default=None, primary_key=True)
+-    user_id: int = Field(foreign_key="user.id", index=True)
+-    endpoint: str = Field(unique=True, index=True, max_length=2048)
+-    p256dh: str
+-    auth: str
+-    created_at: str
+-
+-
+ class NotificationPreference(SQLModel, table=True):
+     id: int | None = Field(default=None, primary_key=True)
+     user_id: int = Field(foreign_key="user.id", unique=True, index=True)
+diff --git a/app/routers/__init__.py b/app/routers/__init__.py
+index 99cdd48..220de33 100644
+--- a/app/routers/__init__.py
++++ b/app/routers/__init__.py
+@@ -8,6 +8,7 @@ from app.config import get_settings
+ 
+ template_env = Environment(loader = FileSystemLoader("app/templates",), )
+ template_env.globals['get_flashed_messages'] = get_flashed_messages
++template_env.globals['onesignal_app_id'] = lambda: get_settings().onesignal_app_id
+ templates = Jinja2Templates(env=template_env)
+ static_files = StaticFiles(directory="app/static")
+ 
+diff --git a/app/routers/notifications.py b/app/routers/notifications.py
+index cfd4613..5841873 100644
+--- a/app/routers/notifications.py
++++ b/app/routers/notifications.py
+@@ -1,13 +1,9 @@
+-from urllib.parse import urlsplit
+-
+ from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, status
+ from fastapi.responses import FileResponse, HTMLResponse
+ 
+-from app.config import get_settings
+ from app.dependencies.auth import AdminDep, ApiAdminDep, NotificationUserDep
+ from app.schemas.notifications import (
+     NotificationPreferencesBody,
+-    PushSubscriptionBody,
+     SupportRequestBody,
+ )
+ from app.services import notifications
+@@ -42,17 +38,6 @@ async def service_worker():
+     )
+ 
+ 
+-@api_router.get("/public-key")
+-async def vapid_public_key(_user: NotificationUserDep):
+-    public_key = get_settings().vapid_public_key
+-    if not public_key:
+-        raise HTTPException(
+-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+-            detail="Push notifications are not configured on this server.",
+-        )
+-    return {"public_key": public_key}
+-
+-
+ @api_router.get("/preferences")
+ async def get_notification_preferences(user: NotificationUserDep):
+     return notifications.get_preferences(user.id)
+@@ -66,37 +51,6 @@ async def put_notification_preferences(
+     return notifications.update_preferences(user.id, body.model_dump())
+ 
+ 
+-@api_router.post("/subscriptions", status_code=status.HTTP_201_CREATED)
+-async def create_push_subscription(
+-    body: PushSubscriptionBody,
+-    user: NotificationUserDep,
+-):
+-    endpoint = str(body.endpoint)
+-    parsed_endpoint = urlsplit(endpoint)
+-    if parsed_endpoint.scheme != "https" and parsed_endpoint.hostname not in {
+-        "localhost",
+-        "127.0.0.1",
+-        "::1",
+-    }:
+-        raise HTTPException(status_code=422, detail="Push endpoints must use HTTPS.")
+-    notifications.save_subscription(
+-        user.id,
+-        endpoint,
+-        body.keys.p256dh,
+-        body.keys.auth,
+-    )
+-    return {"ok": True}
+-
+-
+-@api_router.delete("/subscriptions")
+-async def delete_push_subscription(
+-    body: PushSubscriptionBody,
+-    user: NotificationUserDep,
+-):
+-    removed = notifications.remove_subscription(user.id, str(body.endpoint))
+-    return {"ok": True, "removed": removed}
+-
+-
+ @api_router.get("")
+ async def notification_history(user: NotificationUserDep):
+     return {"notifications": notifications.list_notifications(user.id)}
+diff --git a/app/schemas/notifications.py b/app/schemas/notifications.py
+index ffcadbf..9d4e14d 100644
+--- a/app/schemas/notifications.py
++++ b/app/schemas/notifications.py
+@@ -1,4 +1,4 @@
+-from pydantic import AnyHttpUrl, BaseModel, Field
++from pydantic import BaseModel, Field
+ 
+ 
+ class NotificationPreferencesBody(BaseModel):
+@@ -7,15 +7,5 @@ class NotificationPreferencesBody(BaseModel):
+     admin_alerts: bool
+ 
+ 
+-class PushKeysBody(BaseModel):
+-    p256dh: str = Field(min_length=1)
+-    auth: str = Field(min_length=1)
+-
+-
+-class PushSubscriptionBody(BaseModel):
+-    endpoint: AnyHttpUrl
+-    keys: PushKeysBody
+-
+-
+ class SupportRequestBody(BaseModel):
+     message: str = Field(min_length=1, max_length=2000)
+diff --git a/app/services/notifications.py b/app/services/notifications.py
+index 15f64e4..c0d2481 100644
+--- a/app/services/notifications.py
++++ b/app/services/notifications.py
+@@ -2,12 +2,11 @@
+ 
+ from __future__ import annotations
+ 
+-import json
+ import logging
++import os
+ from datetime import datetime, timezone
+ 
+-import requests
+-from pywebpush import WebPushException, webpush
++import httpx
+ from sqlmodel import Session, select
+ 
+ from app.config import get_settings
+@@ -17,13 +16,14 @@ from app.models.listing import Listing
+ from app.models.notification import (
+     Notification,
+     NotificationPreference,
+-    PushSubscription,
+     SupportRequest,
+ )
+ from app.models.user import User
+ 
+ logger = logging.getLogger(__name__)
+ 
++ONESIGNAL_API_URL = "https://api.onesignal.com/notifications?c=push"
++
+ _PREFERENCE_FIELDS = {
+     "messages": "messages",
+     "listing_updates": "listing_updates",
+@@ -70,48 +70,6 @@ def update_preferences(user_id: int, values: dict[str, bool]) -> dict[str, bool]
+         }
+ 
+ 
+-def save_subscription(
+-    user_id: int,
+-    endpoint: str,
+-    p256dh: str,
+-    auth: str,
+-) -> None:
+-    with Session(engine) as session:
+-        subscription = session.exec(
+-            select(PushSubscription).where(PushSubscription.endpoint == endpoint)
+-        ).first()
+-        if subscription is None:
+-            subscription = PushSubscription(
+-                user_id=user_id,
+-                endpoint=endpoint,
+-                p256dh=p256dh,
+-                auth=auth,
+-                created_at=_now(),
+-            )
+-        else:
+-            subscription.user_id = user_id
+-            subscription.p256dh = p256dh
+-            subscription.auth = auth
+-            subscription.created_at = _now()
+-        session.add(subscription)
+-        session.commit()
+-
+-
+-def remove_subscription(user_id: int, endpoint: str) -> bool:
+-    with Session(engine) as session:
+-        subscription = session.exec(
+-            select(PushSubscription).where(
+-                PushSubscription.user_id == user_id,
+-                PushSubscription.endpoint == endpoint,
+-            )
+-        ).first()
+-        if subscription is None:
+-            return False
+-        session.delete(subscription)
+-        session.commit()
+-        return True
+-
+-
+ def list_notifications(user_id: int) -> list[dict[str, object]]:
+     with Session(engine) as session:
+         rows = session.exec(
+@@ -167,64 +125,75 @@ def resolve_support_request(request_id: int) -> bool:
+         return True
+ 
+ 
++def _absolute_url(path: str) -> str | None:
++    """OneSignal needs an absolute click-through URL."""
++    base = (get_settings().app_base_url or os.environ.get("RENDER_EXTERNAL_URL", ""))
++    base = base.strip().rstrip("/")
++    if not base:
++        return None
++    return f"{base}/{path.lstrip('/')}"
++
++
+ def _deliver(notification_id: int) -> None:
++    """Send one stored notification to the user's devices through OneSignal.
++
++    Devices are addressed by ``external_id`` (the app's user id), which the
++    browser sets with ``OneSignal.login()``. Failures are logged and never
++    raised, so a push outage cannot break the request that triggered it.
++    """
+     settings = get_settings()
++    if not settings.onesignal_app_id or not settings.onesignal_rest_api_key:
++        logger.warning(
++            "Notification %s was recorded but OneSignal is not configured",
++            notification_id,
++        )
++        return
+     with Session(engine) as session:
+         notification = session.get(Notification, notification_id)
+         if notification is None:
+             return
+-        subscriptions = session.exec(
+-            select(PushSubscription).where(
+-                PushSubscription.user_id == notification.user_id
++        payload: dict[str, object] = {
++            "app_id": settings.onesignal_app_id,
++            "target_channel": "push",
++            "include_aliases": {"external_id": [str(notification.user_id)]},
++            "headings": {"en": notification.title},
++            "contents": {"en": notification.body},
++            "data": {"url": notification.url},
++        }
++        click_url = _absolute_url(notification.url)
++        if click_url:
++            payload["url"] = click_url
++        try:
++            response = httpx.post(
++                ONESIGNAL_API_URL,
++                json=payload,
++                headers={
++                    "Authorization": f"Key {settings.onesignal_rest_api_key}",
++                    "Accept": "application/json",
++                },
++                timeout=5,
+             )
+-        ).all()
+-        if not subscriptions:
+-            return
+-        if not settings.vapid_public_key or not settings.vapid_private_key:
+-            logger.warning(
+-                "Push notification %s was recorded but VAPID keys are not configured",
++            response.raise_for_status()
++            result = response.json()
++        except (httpx.HTTPError, ValueError) as exc:
++            logger.error(
++                "OneSignal delivery failed for notification %s: %s",
+                 notification_id,
++                exc,
+             )
+             return
+-        payload = json.dumps(
+-            {
+-                "title": notification.title,
+-                "body": notification.body,
+-                "url": notification.url,
+-            }
+-        )
+-        delivered = False
+-        for subscription in subscriptions:
+-            try:
+-                webpush(
+-                    subscription_info={
+-                        "endpoint": subscription.endpoint,
+-                        "keys": {
+-                            "p256dh": subscription.p256dh,
+-                            "auth": subscription.auth,
+-                        },
+-                    },
+-                    data=payload,
+-                    vapid_private_key=settings.vapid_private_key,
+-                    vapid_claims={"sub": settings.vapid_subject},
+-                    timeout=5,
+-                )
+-                delivered = True
+-            except (WebPushException, requests.RequestException) as exc:
+-                response = getattr(exc, "response", None)
+-                status_code = response.status_code if response is not None else None
+-                logger.error(
+-                    "Push delivery failed for notification %s (HTTP %s): %s",
+-                    notification_id,
+-                    status_code or "unknown",
+-                    exc,
+-                )
+-                if status_code in {404, 410}:
+-                    session.delete(subscription)
+-        if delivered:
++        # OneSignal answers 200 with an empty id when the user has no
++        # subscribed device; that is not an error, just nothing to deliver.
++        if result.get("id"):
+             notification.sent_at = _now()
+             session.add(notification)
+-        session.commit()
++            session.commit()
++        else:
++            logger.info(
++                "OneSignal had no subscribed device for notification %s: %s",
++                notification_id,
++                result.get("errors"),
++            )
+ 
+ 
+ def _notify_user(
+diff --git a/app/static/js/service-worker.js b/app/static/js/service-worker.js
+index 79478f6..a81419f 100644
+--- a/app/static/js/service-worker.js
++++ b/app/static/js/service-worker.js
+@@ -1,22 +1,3 @@
+-self.addEventListener("push", (event) => {
+-  if (!event.data) return;
+-  const notification = event.data.json();
+-  event.waitUntil(
+-    self.registration.showNotification(notification.title, {
+-      body: notification.body,
+-      data: { url: notification.url },
+-      icon: "/static/img/favicon.ico",
+-    })
+-  );
+-});
+-
+-self.addEventListener("notificationclick", (event) => {
+-  event.notification.close();
+-  const destination = new URL(event.notification.data.url || "/", self.location.origin).href;
+-  event.waitUntil(
+-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
+-      const existing = clients.find((client) => client.url === destination);
+-      return existing ? existing.focus() : self.clients.openWindow(destination);
+-    })
+-  );
+-});
++// OneSignal service worker. It is served from /service-worker.js (root scope)
++// and registered by the OneSignal SDK; see app/templates/_onesignal.html.
++importScripts("https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.sw.js");
+diff --git a/app/templates/_onesignal.html b/app/templates/_onesignal.html
+new file mode 100644
+index 0000000..d037fd0
+--- /dev/null
++++ b/app/templates/_onesignal.html
+@@ -0,0 +1,52 @@
++{# OneSignal Web SDK. Included once by authenticated-base.html, so every signed-in page
++   links this browser to the current user via OneSignal.login(user.id). #}
++{% if onesignal_app_id() %}
++<script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
++{% endif %}
++<script>
++(() => {
++  const appId = {{ onesignal_app_id() | tojson }};
++  window.OneSignalDeferred = window.OneSignalDeferred || [];
++
++  // Pages await this promise; it resolves with the OneSignal object once the
++  // SDK is initialised and the browser is linked to the signed-in user.
++  window.oneSignalReady = new Promise((resolve, reject) => {
++    if (!appId) {
++      reject(new Error("Push notifications are not configured on this server."));
++      return;
++    }
++    window.OneSignalDeferred.push(async (OneSignal) => {
++      try {
++        await OneSignal.init({
++          appId: appId,
++          serviceWorkerPath: "service-worker.js",
++          serviceWorkerParam: { scope: "/" },
++          allowLocalhostAsSecureOrigin: true,
++          notifyButton: { enable: false },
++        });
++        await OneSignal.login({{ user.id | string | tojson }});
++        resolve(OneSignal);
++      } catch (error) {
++        reject(error);
++      }
++    });
++  });
++  window.oneSignalReady.catch(() => {});
++
++  // Unlink this browser from the user before signing out, so a shared device
++  // stops receiving the previous person's notifications.
++  document.addEventListener("click", async (event) => {
++    const link = event.target.closest("[data-signout]");
++    if (!link) return;
++    event.preventDefault();
++    const wait = (ms) => new Promise((_, reject) => setTimeout(reject, ms));
++    try {
++      const OneSignal = await Promise.race([window.oneSignalReady, wait(2000)]);
++      await Promise.race([OneSignal.logout(), wait(2000)]);
++    } catch (error) {
++      /* sign out anyway */
++    }
++    window.location.href = link.href;
++  });
++})();
++</script>
+diff --git a/app/templates/authenticated-base.html b/app/templates/authenticated-base.html
+index b9dc320..7ebe7cd 100644
+--- a/app/templates/authenticated-base.html
++++ b/app/templates/authenticated-base.html
+@@ -16,7 +16,7 @@
+       <a class="{{ 'is-active' if request.url.path == '/landlord/listings/new' }}" href="{{ url_for('landlord_listing_new_view') }}">New listing</a>
+       {% endif %}
+       <a href="/docs">API docs</a>
+-      <a href="{{ url_for('logout') }}">Sign out</a>
++      <a href="{{ url_for('logout') }}" data-signout>Sign out</a>
+       <span class="app-user">{{ user.username }}</span>
+     </nav>
+   </header>
+@@ -27,5 +27,6 @@
+     {% block subpage_content %}{% endblock %}
+   </main>
+ </div>
++{% include "_onesignal.html" %}
+ {% block subpage_scripts %}{% endblock %}
+ {% endblock %}
+diff --git a/app/templates/notifications.html b/app/templates/notifications.html
+index bb01776..c236595 100644
+--- a/app/templates/notifications.html
++++ b/app/templates/notifications.html
+@@ -84,58 +84,53 @@
+     }
+   }
+ 
+-  function decodeKey(value) {
+-    const padded = value + "=".repeat((4 - value.length % 4) % 4);
+-    const raw = atob(padded.replace(/-/g, "+").replace(/_/g, "/"));
+-    return Uint8Array.from(raw, (character) => character.charCodeAt(0));
+-  }
+-
+-  async function refreshPushState() {
+-    if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
++  async function refreshPushState(OneSignal) {
++    if (!OneSignal.Notifications.isPushSupported()) {
+       pushButton.disabled = true;
+       pushStatus.textContent = "Browser push is not supported in this browser.";
+       return;
+     }
+-    const registration = await navigator.serviceWorker.getRegistration("/");
+-    const subscription = registration && await registration.pushManager.getSubscription();
+-    pushButton.textContent = subscription ? "Disable browser push" : "Enable browser push";
++    const enabled = OneSignal.User.PushSubscription.optedIn;
++    pushButton.textContent = enabled ? "Disable browser push" : "Enable browser push";
+   }
+ 
+   form.addEventListener("change", savePreferences);
+-  pushButton.addEventListener("click", async () => {
+-    pushButton.disabled = true;
+-    try {
+-      const registration = await navigator.serviceWorker.register("/service-worker.js");
+-      const activeRegistration = await navigator.serviceWorker.ready;
+-      let subscription = await activeRegistration.pushManager.getSubscription();
+-      if (subscription) {
+-        await request("/api/notifications/subscriptions", {
+-          method: "DELETE",
+-          body: JSON.stringify(subscription.toJSON()),
+-        });
+-        await subscription.unsubscribe();
+-        pushStatus.textContent = "Browser push disabled on this device.";
+-      } else {
+-        const { public_key: publicKey } = await request("/api/notifications/public-key");
+-        const permission = await Notification.requestPermission();
+-        if (permission !== "granted") throw new Error("Notification permission was not granted.");
+-        subscription = await registration.pushManager.subscribe({
+-          userVisibleOnly: true,
+-          applicationServerKey: decodeKey(publicKey),
+-        });
+-        await request("/api/notifications/subscriptions", {
+-          method: "POST",
+-          body: JSON.stringify(subscription.toJSON()),
+-        });
+-        pushStatus.textContent = "Browser push enabled on this device.";
+-      }
+-      await refreshPushState();
+-    } catch (error) {
++
++  pushButton.disabled = true;
++  window.oneSignalReady
++    .then(async (OneSignal) => {
++      OneSignal.User.PushSubscription.addEventListener("change", () => refreshPushState(OneSignal));
++      await refreshPushState(OneSignal);
++      if (OneSignal.Notifications.isPushSupported()) pushButton.disabled = false;
++
++      pushButton.addEventListener("click", async () => {
++        pushButton.disabled = true;
++        try {
++          if (OneSignal.User.PushSubscription.optedIn) {
++            await OneSignal.User.PushSubscription.optOut();
++            pushStatus.textContent = "Browser push disabled on this device.";
++          } else {
++            if (!OneSignal.Notifications.permission) {
++              await OneSignal.Notifications.requestPermission();
++            }
++            if (!OneSignal.Notifications.permission) {
++              throw new Error("Notification permission was not granted.");
++            }
++            await OneSignal.User.PushSubscription.optIn();
++            pushStatus.textContent = "Browser push enabled on this device.";
++          }
++          await refreshPushState(OneSignal);
++        } catch (error) {
++          pushStatus.textContent = error.message;
++        } finally {
++          pushButton.disabled = false;
++        }
++      });
++    })
++    .catch((error) => {
++      pushButton.disabled = true;
+       pushStatus.textContent = error.message;
+-    } finally {
+-      pushButton.disabled = false;
+-    }
+-  });
++    });
+ 
+   request("/api/notifications/preferences")
+     .then((values) => {
+@@ -144,7 +139,6 @@
+         const input = form.elements.namedItem(name);
+         if (input) input.checked = checked;
+       }
+-      return refreshPushState();
+     })
+     .catch((error) => { preferenceStatus.textContent = error.message; });
+ 
+diff --git a/env.example b/env.example
+index f6750fd..c87973e 100644
+--- a/env.example
++++ b/env.example
+@@ -6,6 +6,8 @@ ENV="development"
+ APP_PORT=5000
+ # Ops console at /config — leave empty to disable the panel
+ CONFIG_PASSWORD=""
+-VAPID_PUBLIC_KEY=""
+-VAPID_PRIVATE_KEY=""
+-VAPID_SUBJECT="mailto:admin@example.com"
++# OneSignal push notifications (https://dashboard.onesignal.com)
++ONESIGNAL_APP_ID=""
++ONESIGNAL_REST_API_KEY=""
++# Public URL of the site, e.g. https://student-accommodation.onrender.com
++APP_BASE_URL=""
+diff --git a/render.yaml b/render.yaml
+index 128d65e..8491895 100644
+--- a/render.yaml
++++ b/render.yaml
+@@ -26,6 +26,12 @@ services:
+         generateValue: true
+       - key: CONFIG_PASSWORD
+         generateValue: true
++      - key: ONESIGNAL_APP_ID
++        sync: false
++      - key: ONESIGNAL_REST_API_KEY
++        sync: false
++      - key: APP_BASE_URL
++        sync: false
+ 
+ databases:
+   - name: student-accommodation-db
+diff --git a/requirements.txt b/requirements.txt
+index fea6d66..8108fc2 100644
+--- a/requirements.txt
++++ b/requirements.txt
+@@ -15,4 +15,3 @@ sqlmodel==0.0.42
+ tabulate==0.10.0
+ uvicorn[standard]==0.53.0
+ pillow==12.3.0
+-pywebpush==2.0.3
+diff --git a/tests/test_notifications.py b/tests/test_notifications.py
+index 1e6f3ae..1708c91 100644
+--- a/tests/test_notifications.py
++++ b/tests/test_notifications.py
+@@ -1,6 +1,6 @@
+ from types import SimpleNamespace
+ 
+-import requests
++import httpx
+ 
+ from app.services import notifications as notifications_service
+ 
+@@ -37,38 +37,6 @@ def test_notification_preferences_are_private_and_persist(api):
+     assert api.client.get("/api/notifications/preferences").status_code == 401
+ 
+ 
+-def test_push_subscriptions_are_owned_by_the_authenticated_user(api):
+-    subscription = {
+-        "endpoint": "https://push.example.test/subscription/one",
+-        "keys": {"p256dh": "public-key", "auth": "auth-secret"},
+-    }
+-    student_headers = api.headers_for("student")
+-    response = api.client.post(
+-        "/api/notifications/subscriptions",
+-        json=subscription,
+-        headers=student_headers,
+-    )
+-    assert response.status_code == 201
+-
+-    other_user = api.client.request(
+-        "DELETE",
+-        "/api/notifications/subscriptions",
+-        json=subscription,
+-        headers=api.headers_for("landlord"),
+-    )
+-    assert other_user.status_code == 200
+-    assert other_user.json()["removed"] is False
+-
+-    removed = api.client.request(
+-        "DELETE",
+-        "/api/notifications/subscriptions",
+-        json=subscription,
+-        headers=student_headers,
+-    )
+-    assert removed.status_code == 200
+-    assert removed.json()["removed"] is True
+-
+-
+ def test_listing_and_message_events_create_role_specific_notifications(api):
+     listing = api.submit("Push-enabled listing")
+     admin_headers = api.headers_for("admin")
+@@ -158,46 +126,125 @@ def test_support_requests_are_available_to_admins_only(api):
+     ).json() == {"ok": True}
+ 
+ 
+-def test_push_transport_failure_does_not_break_chat_message(api, monkeypatch):
++def _configured_settings():
++    return SimpleNamespace(
++        onesignal_app_id="app-id",
++        onesignal_rest_api_key="rest-key",
++        app_base_url="https://example.test",
++    )
++
++
++def _open_listing(api):
+     listing = api.submit("Push transport test")
+     admin_headers = api.headers_for("admin")
+     landlord_headers = api.headers_for("landlord")
+-    student_headers = api.headers_for("student")
+     assert api.transition(listing["id"], "verify", admin_headers).status_code == 200
+     assert api.transition(listing["id"], "activate", landlord_headers).status_code == 200
++    return listing
+ 
+-    subscription = {
+-        "endpoint": "https://push.example.test/subscription/failure",
+-        "keys": {"p256dh": "public-key", "auth": "auth-secret"},
+-    }
+-    assert api.client.post(
+-        "/api/notifications/subscriptions",
+-        json=subscription,
+-        headers=landlord_headers,
+-    ).status_code == 201
+ 
+-    def fail_delivery(**_kwargs):
+-        raise requests.ConnectionError("push endpoint unavailable")
++def test_push_transport_failure_does_not_break_chat_message(api, monkeypatch):
++    listing = _open_listing(api)
++
++    def fail_delivery(*_args, **_kwargs):
++        raise httpx.ConnectError("onesignal unavailable")
++
++    monkeypatch.setattr(notifications_service, "get_settings", _configured_settings)
++    monkeypatch.setattr(notifications_service.httpx, "post", fail_delivery)
++
++    response = api.client.post(
++        "/api/conversations",
++        json={"listing_id": listing["id"], "body": "Is it available?"},
++        headers=api.headers_for("student"),
++    )
++    assert response.status_code == 201
++
++
++def test_message_is_delivered_through_onesignal_by_external_id(api, monkeypatch):
++    listing = _open_listing(api)
++    calls = []
++
++    def fake_post(url, **kwargs):
++        calls.append((url, kwargs))
++        return httpx.Response(
++            200,
++            json={"id": "onesignal-notification-id"},
++            request=httpx.Request("POST", url),
++        )
++
++    monkeypatch.setattr(notifications_service, "get_settings", _configured_settings)
++    monkeypatch.setattr(notifications_service.httpx, "post", fake_post)
++
++    response = api.client.post(
++        "/api/conversations",
++        json={"listing_id": listing["id"], "body": "Is it available?"},
++        headers=api.headers_for("student"),
++    )
++    assert response.status_code == 201
++
++    assert len(calls) == 1
++    url, kwargs = calls[0]
++    assert url.startswith("https://api.onesignal.com/notifications")
++    assert kwargs["headers"]["Authorization"] == "Key rest-key"
++    payload = kwargs["json"]
++    assert payload["app_id"] == "app-id"
++    assert payload["target_channel"] == "push"
++    recipient_id = int(payload["include_aliases"]["external_id"][0])
++    assert recipient_id == api.user_id("landlord@example.com", "land-dev")
++    assert payload["url"].startswith("https://example.test/app/messages/")
++    sent = notifications_service.list_notifications(recipient_id)
++    assert sent[0]["sent_at"] is not None
++
++
++def test_delivery_is_skipped_when_onesignal_is_not_configured(api, monkeypatch):
++    listing = _open_listing(api)
++
++    def unexpected_post(*_args, **_kwargs):
++        raise AssertionError("OneSignal must not be called without credentials")
+ 
+     monkeypatch.setattr(
+         notifications_service,
+         "get_settings",
+         lambda: SimpleNamespace(
+-            vapid_public_key="public",
+-            vapid_private_key="private",
+-            vapid_subject="mailto:admin@example.com",
++            onesignal_app_id="", onesignal_rest_api_key="", app_base_url=""
+         ),
+     )
+-    monkeypatch.setattr(notifications_service, "webpush", fail_delivery)
++    monkeypatch.setattr(notifications_service.httpx, "post", unexpected_post)
+ 
+     response = api.client.post(
+         "/api/conversations",
+         json={"listing_id": listing["id"], "body": "Is it available?"},
+-        headers=student_headers,
++        headers=api.headers_for("student"),
+     )
+     assert response.status_code == 201
+ 
+ 
++def test_authenticated_pages_load_the_onesignal_sdk(api, monkeypatch):
++    from app.routers import template_env
++
++    monkeypatch.setitem(template_env.globals, "onesignal_app_id", lambda: "app-id")
++    login = api.login("student@example.com", "stud-dev")
++    assert login.status_code == 200
++    user_id = login.json()["user"]["id"]
++    api.client.cookies.set("access_token", login.json()["access_token"])
++
++    page = api.client.get("/app/notifications")
++    assert page.status_code == 200
++    assert "OneSignalSDK.page.js" in page.text
++    assert f'OneSignal.login("{user_id}")' in page.text
++
++
++def test_onesignal_sdk_is_not_loaded_without_an_app_id(api, monkeypatch):
++    from app.routers import template_env
++
++    monkeypatch.setitem(template_env.globals, "onesignal_app_id", lambda: "")
++    login = api.login("student@example.com", "stud-dev")
++    api.client.cookies.set("access_token", login.json()["access_token"])
++    page = api.client.get("/app/notifications")
++    assert page.status_code == 200
++    assert "OneSignalSDK.page.js" not in page.text
++
++
+ def test_service_worker_is_served_with_root_scope(client):
+     response = client.get("/service-worker.js")
+     assert response.status_code == 200

@@ -22,9 +22,28 @@ from app.services.lifecycle import (
 )
 
 ALLOWED_AREAS = {"st_augustine", "mount_hope"}
+AREA_LABELS = {
+    "st_augustine": "St. Augustine",
+    "mount_hope": "Mount Hope",
+}
+AREA_OPTIONS = [
+    {"value": value, "label": label} for value, label in AREA_LABELS.items()
+]
+STATUS_OPTIONS = [
+    {"value": "", "label": "All"},
+    {"value": "pending", "label": "Pending"},
+    {"value": "approved", "label": "Approved"},
+    {"value": "rejected", "label": "Rejected"},
+    {"value": "active", "label": "Active"},
+    {"value": "inactive", "label": "Inactive"},
+]
 SORT_OPTIONS = {"price_asc", "price_desc"}
 BROWSE_VALIDATION_CODES = {"invalid_price_range", "invalid_area", "invalid_sort"}
 AMENITY_LABELS = {
+    "wifi": "WiFi",
+    "parking": "Parking",
+    "laundry": "Laundry",
+    "furnished": "Furnished",
     "air_conditioning": "Air Conditioning",
     "backyard": "Backyard",
     "balcony": "Balcony",
@@ -32,15 +51,14 @@ AMENITY_LABELS = {
     "desk": "Desk",
     "dishwasher": "Dishwasher",
     "ensuite": "Ensuite",
-    "furnished": "Furnished",
     "garden": "Garden",
     "gym": "Gym",
-    "laundry": "Laundry",
-    "parking": "Parking",
     "river-view": "River View",
     "security": "Security",
     "security_cameras": "Security Cameras",
     "shared-kitchen": "Shared Kitchen",
+    "shared_bathroom": "Shared Bathroom",
+    "shared_bedroom": "Shared Bedroom",
     "storage": "Storage",
     "study_area": "Study Area",
     "water_included": "Water Included",
@@ -59,6 +77,7 @@ SORT_ALIASES = {
     "price_asc": "price_asc",
     "price_desc": "price_desc",
 }
+CANONICAL_AREAS = {"st_augustine", "mount_hope"}
 
 
 def _now() -> str:
@@ -161,9 +180,10 @@ def submit_listing(
     title: str,
     area: str,
     price: int,
-    amenities: Any = "",
+    amenities: str | list[str],
     contact_phone: str,
     contact_email: str,
+    photos: str = "",
     description: str = "",
     property_type: str = "",
     address: str = "",
@@ -175,13 +195,8 @@ def submit_listing(
     user = get_user(landlord_id)
     if not user or user["role"] != "landlord":
         return {"ok": False, "error": "landlords only"}
-    area = str(area or "").strip().lower()
     if area not in ALLOWED_AREAS:
-        return {
-            "ok": False,
-            "code": "invalid_area",
-            "error": f"area must be one of {sorted(ALLOWED_AREAS)}",
-        }
+        return {"ok": False, "code": "invalid_area", "error": "invalid area"}
     if price <= 0:
         return {"ok": False, "error": "price must be positive"}
     try:
@@ -192,6 +207,7 @@ def submit_listing(
             "code": "invalid_amenity",
             "error": str(exc),
         }
+    normalized_amenities = amenities
 
     with Session(engine) as session:
         initial_fields = fields_for_status("pending")
@@ -205,7 +221,7 @@ def submit_listing(
             price=price,
             security_deposit=security_deposit,
             utilities_included=utilities_included,
-            amenities=amenities,
+            amenities=normalized_amenities,
             contact_phone=contact_phone,
             contact_email=contact_email,
             photos=photos,
@@ -217,6 +233,104 @@ def submit_listing(
         session.commit()
         session.refresh(listing)
         return {"ok": True, "listing": listing.model_dump()}
+
+
+def list_for_landlord(landlord_id: int) -> dict[str, Any]:
+    user = get_user(landlord_id)
+    if not user or user["role"] != "landlord":
+        return {"ok": False, "error": "landlords only"}
+    with Session(engine) as session:
+        rows = session.exec(
+            select(Listing)
+            .where(Listing.landlord_id == landlord_id)
+            .order_by(Listing.id)
+        ).all()
+        return {"ok": True, "listings": [row.model_dump() for row in rows]}
+
+
+def get_landlord_listing(landlord_id: int, listing_id: int) -> dict[str, Any]:
+    user = get_user(landlord_id)
+    if not user or user["role"] != "landlord":
+        return {"ok": False, "code": "forbidden", "error": "landlords only"}
+    with Session(engine) as session:
+        listing = session.get(Listing, listing_id)
+        if listing is None:
+            return {"ok": False, "code": "not_found", "error": "listing not found"}
+        if listing.landlord_id != landlord_id:
+            return {"ok": False, "code": "forbidden", "error": "listing does not belong to this landlord"}
+        return {"ok": True, "listing": listing.model_dump()}
+
+
+def update_listing(
+    landlord_id: int,
+    listing_id: int,
+    *,
+    title: str,
+    area: str,
+    price: int,
+    amenities: str | list[str],
+    contact_phone: str,
+    contact_email: str,
+    description: str = "",
+    property_type: str = "",
+    address: str = "",
+    security_deposit: int = 0,
+    utilities_included: str = "no",
+    photos: str = "",
+) -> dict[str, Any]:
+    ownership = get_landlord_listing(landlord_id, listing_id)
+    if not ownership.get("ok"):
+        return ownership
+    if area not in ALLOWED_AREAS:
+        return {"ok": False, "code": "invalid_area", "error": "invalid area"}
+    if price <= 0:
+        return {"ok": False, "code": "invalid_price", "error": "price must be positive"}
+    if security_deposit < 0:
+        return {"ok": False, "code": "invalid_deposit", "error": "security deposit cannot be negative"}
+    amenity_names = amenities if isinstance(amenities, list) else _parse_amenities(amenities)
+    normalized = ",".join(
+        dict.fromkeys(
+            str(amenity).strip().lower()
+            for amenity in amenity_names
+            if str(amenity).strip().lower() in ALLOWED_AMENITIES
+        )
+    )
+    if not normalized:
+        return {"ok": False, "code": "amenities_required", "error": "at least one amenity is required"}
+
+    with Session(engine) as session:
+        listing = session.get(Listing, listing_id)
+        if listing is None or listing.landlord_id != landlord_id:
+            return {"ok": False, "code": "forbidden", "error": "listing does not belong to this landlord"}
+        listing.title = title
+        listing.description = description
+        listing.area = area
+        listing.property_type = property_type
+        listing.address = address
+        listing.price = price
+        listing.security_deposit = security_deposit
+        listing.utilities_included = utilities_included
+        listing.amenities = normalized
+        listing.contact_phone = contact_phone
+        listing.contact_email = contact_email
+        listing.photos = photos
+        session.add(listing)
+        session.commit()
+        session.refresh(listing)
+        return {"ok": True, "listing": listing.model_dump()}
+
+
+def delete_listing(landlord_id: int, listing_id: int) -> dict[str, Any]:
+    ownership = get_landlord_listing(landlord_id, listing_id)
+    if not ownership.get("ok"):
+        return ownership
+    with Session(engine) as session:
+        listing = session.get(Listing, listing_id)
+        if listing is None or listing.landlord_id != landlord_id:
+            return {"ok": False, "code": "forbidden", "error": "listing does not belong to this landlord"}
+        session.delete(listing)
+        session.commit()
+        return {"ok": True, "listing_id": listing_id}
 
 
 def transition(
@@ -397,56 +511,41 @@ def browse_for_students(
     *,
     area: str | None = None,
     min_price: int | str | None = None,
-    max_price: int | str | None = None,
+    max_price: int | None = None,
     amenity: str | None = None,
     sort: str | None = None,
 ) -> dict[str, Any]:
     student = get_user(student_id)
-    if not is_eligible_student(student):
-        error = (
-            "eligible students only"
-            if student and student.get("role") == "student"
-            else "students only"
-        )
-        return {"ok": False, "error": error}
+    if not student or student["role"] != "student":
+        return {"ok": False, "error": "students only"}
+    if not student.get("student_id") and not student.get("provisional"):
+        return {"ok": False, "code": "ineligible_student", "error": "eligible students only"}
 
-    area = _clean_optional_text(area)
-    if area is not None:
-        area = area.lower()
-        if area not in ALLOWED_AREAS:
-            return {
-                "ok": False,
-                "code": "invalid_area",
-                "error": f"area must be one of {sorted(ALLOWED_AREAS)}",
-            }
+    area_value = str(area).strip().lower() if area is not None else ""
+    if area_value and area_value not in ALLOWED_AREAS:
+        return {"ok": False, "code": "invalid_area", "error": f"area must be one of {sorted(ALLOWED_AREAS)}"}
 
-    sort = _normalize_sort(sort)
-    if sort is not None and sort not in SORT_OPTIONS:
-        return {
-            "ok": False,
-            "code": "invalid_sort",
-            "error": f"sort must be one of {sorted(SORT_OPTIONS)}",
-        }
+    def parse_price(value: Any, name: str) -> int | None:
+        if value is None or str(value).strip() == "":
+            return None
+        try:
+            parsed = int(value)
+        except (TypeError, ValueError):
+            return -1
+        if parsed < 0:
+            return -1
+        return parsed
 
-    min_value, error = _parse_price(min_price, "min_price")
-    if error:
-        return error
-    max_value, error = _parse_price(max_price, "max_price")
-    if error:
-        return error
-    if min_value is not None and max_value is not None and min_value > max_value:
-        return _price_error(
-            "min_price",
-            "value_error",
-            "min_price must not exceed max_price",
-            min_price,
-        )
+    minimum = parse_price(min_price, "min")
+    maximum = parse_price(max_price, "max")
+    if minimum == -1 or maximum == -1:
+        return {"ok": False, "code": "invalid_price_range", "error": "price filters must be valid whole numbers"}
+    if minimum is not None and maximum is not None and minimum > maximum:
+        return {"ok": False, "code": "invalid_price_range", "error": "minimum price cannot exceed maximum price"}
 
-    if isinstance(amenity, list):
-        required_amenities = set(_parse_amenities(amenity))
-    else:
-        amenity = _clean_optional_text(amenity)
-        required_amenities = set(_parse_amenities(amenity or ""))
+    sort_value = str(sort).strip().lower() if sort is not None else ""
+    if sort_value and sort_value not in {"price_asc", "price_desc", "price", "desc"}:
+        return {"ok": False, "code": "invalid_sort", "error": "invalid sort"}
 
     with Session(engine) as session:
         rows = session.exec(select(Listing).order_by(Listing.id)).all()
@@ -456,27 +555,29 @@ def browse_for_students(
     for item in items:
         if not visible_to_students(item):
             continue
-        if area and str(item["area"]).strip().lower() != area:
+        if area_value and str(item["area"]).strip().lower() != area_value:
             continue
-        if min_value is not None and int(item["price"]) < min_value:
+        if minimum is not None and int(item["price"]) < minimum:
             continue
-        if max_value is not None and int(item["price"]) > max_value:
+        if maximum is not None and int(item["price"]) > maximum:
             continue
-        available_amenities = set(_parse_amenities(item["amenities"]))
-        if required_amenities and not required_amenities.issubset(
-            available_amenities
-        ):
+        selected = _parse_amenities(amenity) if amenity else []
+        available = set(_parse_amenities(item["amenities"]))
+        if selected and not set(selected).issubset(available):
             continue
         results.append(item)
-
-    if sort == "price_asc":
-        results.sort(key=lambda item: (int(item["price"]), int(item.get("id") or 0)))
-    elif sort == "price_desc":
-        results.sort(key=lambda item: (-int(item["price"]), int(item.get("id") or 0)))
+    if sort_value in {"price_asc", "price"}:
+        results.sort(key=lambda item: int(item["price"]))
+    elif sort_value in {"price_desc", "desc"}:
+        results.sort(key=lambda item: int(item["price"]), reverse=True)
     return {"ok": True, "listings": results}
 
 
-def list_all(*, status: str | None = None) -> list[dict[str, Any]]:
+def list_all(
+    *,
+    status: str | None = None,
+    area: str | None = None,
+) -> list[dict[str, Any]]:
     with Session(engine) as session:
         stmt = select(Listing).order_by(Listing.id)
         normalized_status = normalize_status(status) if status else None
@@ -505,13 +606,10 @@ def review_history(listing_id: int) -> list[dict[str, Any]]:
 
 def send_message(student_id: int, listing_id: int, body: str) -> dict[str, Any]:
     student = get_user(student_id)
+    if not student or student["role"] != "student":
+        return {"ok": False, "error": "students only"}
     if not is_eligible_student(student):
-        error = (
-            "eligible students only"
-            if student and student.get("role") == "student"
-            else "students only"
-        )
-        return {"ok": False, "error": error}
+        return {"ok": False, "error": "eligible students only"}
     if not body.strip():
         return {"ok": False, "error": "body required"}
     with Session(engine) as session:

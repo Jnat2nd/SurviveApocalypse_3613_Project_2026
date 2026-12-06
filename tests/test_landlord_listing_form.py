@@ -98,11 +98,31 @@ def test_landlord_can_open_the_listing_form(client):
     assert "6. Proof of ownership" in response.text
     assert 'name="amenities" value="wifi"' in response.text
     assert 'name="amenities" value="security_cameras"' in response.text
+    assert 'name="amenities" value="water"' in response.text
+    assert 'name="amenities" value="stove"' in response.text
+    assert 'name="amenities" value="electricity"' in response.text
+    assert 'name="amenities" value="shared_bathroom"' in response.text
+    assert 'name="amenities" value="shared_bedroom"' in response.text
+    assert 'name="utilities_included"' in response.text
+    assert 'id="amenity-pagination"' in response.text
+    assert 'data-page-size="9"' in response.text
+    assert 'data-amenity-page="1"' in response.text
+    assert 'id="amenity-prev"' in response.text
+    assert 'id="amenity-next"' in response.text
     assert 'type="file"' in response.text
     assert "multiple" in response.text
     assert 'accept=".jpg,.jpeg,.png,.webp' in response.text
     assert "Image Filenames" not in response.text
     assert "Maximum 5MB per image." in response.text
+    assert 'id="photos-dropzone"' in response.text
+    assert 'id="choose-photos"' in response.text
+    assert "Upload image" in response.text
+    assert 'id="photo-preview"' in response.text
+    assert 'id="photo-prev"' in response.text
+    assert 'id="photo-next"' in response.text
+    assert ">Prev</button>" in response.text
+    assert ">Next</button>" in response.text
+    assert 'id="remove-photo"' in response.text
     assert 'class="input-group-text" aria-hidden="true">+</span>' in response.text
     assert 'pattern="^(?:[0-9\\s.\\-()]){7,20}$"' in response.text
     assert 'placeholder="1 (555) 555-0199"' in response.text
@@ -177,6 +197,57 @@ def test_uploaded_images_are_saved_and_recorded_on_listing(client, engine, isola
         path = isolated_upload_dir / name
         assert path.exists()
         assert path.read_bytes() == expected_bytes
+
+
+def test_edit_can_remove_existing_photo_and_append_new_upload(
+    client,
+    engine,
+    isolated_upload_dir,
+):
+    _sign_in(client)
+    with Session(engine) as session:
+        owner = session.exec(select(User).where(User.email == "landlord@example.com")).one()
+        listing = Listing(
+            landlord_id=owner.id,
+            title="Photo Edit Unit",
+            description="Original details.",
+            area="st_augustine",
+            property_type="apartment",
+            address="1 Old Road",
+            price=1800,
+            security_deposit=300,
+            utilities_included="no",
+            amenities="wifi",
+            contact_phone="555-0100",
+            contact_email="landlord@example.com",
+            photos="keep.jpg,remove.jpg",
+            status="pending",
+            flag_pending=1,
+            flag_verified=0,
+            flag_active=0,
+            flag_rejected=0,
+            created_at="2099-01-01T10:00:00+00:00",
+        )
+        session.add(listing)
+        session.commit()
+        session.refresh(listing)
+        listing_id = listing.id
+
+    response = client.post(
+        f"/landlord/listings/{listing_id}/edit",
+        data={**VALID_FORM, "remove_photos": "remove.jpg"},
+        files=[_upload("added.png", _image_bytes("PNG"), "image/png")],
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    with Session(engine) as session:
+        updated = session.get(Listing, listing_id)
+    saved_names = updated.photos.split(",")
+    assert saved_names[0] == "keep.jpg"
+    assert len(saved_names) == 2
+    assert saved_names[1].endswith(".png")
+    assert (isolated_upload_dir / saved_names[1]).read_bytes() == _image_bytes("PNG")
 
 
 def test_ownership_documents_are_private_and_admin_only(
