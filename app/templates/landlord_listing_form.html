@@ -87,12 +87,6 @@
                 </div>
               </div>
               <div class="col-md-6">
-                <label class="form-label" for="utilities_included">Utilities Included</label>
-                <select class="form-select{% if errors.get('utilities_included') %} is-invalid{% endif %}" id="utilities_included" name="utilities_included">
-                  <option value="yes" {% if values.utilities_included == 'yes' %}selected{% endif %}>Yes</option>
-                  <option value="no" {% if values.utilities_included == 'no' %}selected{% endif %}>No</option>
-                </select>
-                {{ field_error('utilities_included') }}
               </div>
             </div>
           </div>

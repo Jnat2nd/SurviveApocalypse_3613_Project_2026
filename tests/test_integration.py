@@ -288,7 +288,6 @@ class TestListingEndpoints:
         ("field", "value"),
         [
             ("property_type", "spaceship"),
-            ("utilities_included", "sometimes"),
             ("amenities", "wifi,pool"),
         ],
     )
@@ -301,7 +300,6 @@ class TestListingEndpoints:
                 "price": 1200,
                 "amenities": "wifi",
                 "property_type": "apartment",
-                "utilities_included": "no",
                 "contact_phone": "1 (555) 555-0123",
                 "contact_email": "landlord@example.com",
                 field: value,

@@ -17,6 +17,7 @@ from app.database import engine
 from app.models.conversation import Conversation, ConversationMessage
 from app.models.listing import Listing
 from app.models.user import User
+from app.services import storage
 from app.services.housing_auth import is_eligible_student
 from app.services.lifecycle import messageable
 
@@ -147,10 +148,30 @@ def _attachment_data(message: ConversationMessage) -> dict[str, Any]:
     return data
 
 
+def _private_storage():
+    store = storage.get_private_storage()
+    if (
+        isinstance(store, storage.LocalStorage)
+        and MESSAGES_UPLOAD_DIR != storage.LOCAL_PRIVATE_DIR
+    ):
+        return storage.LocalStorage(MESSAGES_UPLOAD_DIR)
+    return store
+
+
+def _valid_attachment_key(key: str) -> bool:
+    return (
+        bool(key)
+        and "\\" not in key
+        and not key.startswith("/")
+        and ".." not in key.split("/")
+    )
+
+
 def _store_attachment(
     filename: str,
     content_type: str,
     content: bytes,
+    conversation_id: int,
 ) -> tuple[str, str, str] | dict[str, Any]:
     safe_name = _safe_filename(filename)
     suffix = Path(safe_name).suffix.lower()
@@ -195,10 +216,10 @@ def _store_attachment(
             "error": "The uploaded file is not a valid supported file.",
         }
 
-    stored_name = f"{uuid4().hex}{suffix}"
-    MESSAGES_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    (MESSAGES_UPLOAD_DIR / stored_name).write_bytes(content)
-    return stored_name, safe_name, normalized_type
+    private_store = _private_storage()
+    key = f"messages/{conversation_id}/{uuid4().hex}{suffix}"
+    private_store.put(key, content, normalized_type)
+    return key, safe_name, normalized_type
 
 
 def _listing_conversation(
@@ -603,7 +624,7 @@ def send_message(
             )
         stored_attachment = None
         if attachment is not None:
-            stored_attachment = _store_attachment(*attachment)
+            stored_attachment = _store_attachment(*attachment, conversation.id)
             if isinstance(stored_attachment, dict):
                 return stored_attachment
         message = ConversationMessage(
@@ -621,7 +642,10 @@ def send_message(
             session.commit()
         except Exception:
             if stored_attachment is not None:
-                (MESSAGES_UPLOAD_DIR / stored_attachment[0]).unlink(missing_ok=True)
+                try:
+                    _private_storage().delete(stored_attachment[0])
+                except Exception:
+                    pass
             raise
         session.refresh(message)
         return {
@@ -690,8 +714,11 @@ def delete_message(
         session.commit()
 
     if attachment_path is not None:
-        stored_name = Path(attachment_path).name
-        (MESSAGES_UPLOAD_DIR / stored_name).unlink(missing_ok=True)
+        if _valid_attachment_key(attachment_path):
+            try:
+                _private_storage().delete(attachment_path)
+            except Exception:
+                pass
     return {"ok": True}
 
 
@@ -722,14 +749,23 @@ def get_attachment(
         ):
             return None
 
-        stored_name = Path(message.attachment_path).name
-
-        if stored_name != message.attachment_path:
+        stored_key = message.attachment_path
+        if not _valid_attachment_key(stored_key):
             return None
 
-        path = MESSAGES_UPLOAD_DIR / stored_name
+        store = _private_storage()
+        presigned_url = store.presigned_url(
+            stored_key,
+            expires=120,
+            filename=message.attachment_name,
+            content_type=message.attachment_content_type,
+            inline=True,
+        )
+        if presigned_url:
+            return {"url": presigned_url}
 
-        if not path.is_file():
+        path = store.local_path(stored_key)
+        if path is None:
             return None
 
         return {

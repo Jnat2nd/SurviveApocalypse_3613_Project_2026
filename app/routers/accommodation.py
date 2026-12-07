@@ -33,7 +33,6 @@ class ListingBody(BaseModel):
     address: str = ""
     price: int
     security_deposit: int = 0
-    utilities_included: Literal["yes", "no"] = "no"
     amenities: str | list[str] = ""
 
     contact_phone: str
@@ -59,7 +58,6 @@ class ListingUpdateBody(BaseModel):
     address: str | None = None
     price: int | None = None
     security_deposit: int | None = None
-    utilities_included: str | None = None
     amenities: str | list[str] | None = None
     contact_phone: str | None = None
     contact_email: str | None = None
@@ -108,7 +106,6 @@ def submit(body: ListingBody, current_user: ApiUserDep) -> dict[str, Any]:
         address=body.address,
         price=body.price,
         security_deposit=body.security_deposit,
-        utilities_included=body.utilities_included,
         amenities=body.amenities,
         contact_phone=body.contact_phone,
         contact_email=body.contact_email,
@@ -179,7 +176,6 @@ def landlord_update(
         address=body.address if body.address is not None else existing.get("address", ""),
         price=body.price if body.price is not None else existing["price"],
         security_deposit=body.security_deposit if body.security_deposit is not None else existing.get("security_deposit", 0),
-        utilities_included=body.utilities_included if body.utilities_included is not None else existing.get("utilities_included", "no"),
         amenities=body.amenities if body.amenities is not None else existing.get("amenities", ""),
         contact_phone=body.contact_phone if body.contact_phone is not None else existing["contact_phone"],
         contact_email=body.contact_email if body.contact_email is not None else existing["contact_email"],

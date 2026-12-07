@@ -1,12 +1,10 @@
+import logging
+import re
 import uuid
-from io import BytesIO
-from pathlib import Path
 from typing import Any
 
 from fastapi import BackgroundTasks, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
-from PIL import Image, UnidentifiedImageError
-from pydantic import EmailStr, TypeAdapter, ValidationError
 from starlette.datastructures import FormData, UploadFile
 
 from app.dependencies.auth import get_current_user
@@ -14,12 +12,20 @@ from app.dependencies.session import SessionDep
 from app.models.listing import Listing
 from app.models.user import User
 from app.routers import accommodation
+from app.routers.user_home import listing_photo_url
 from app.services import listings as listing_service
-from app.services import notifications
+from app.services import notifications, storage
+from app.services.images import (
+    IMAGE_CONTENT_TYPE,
+    IMAGE_SUFFIX,
+    InvalidImage,
+    process_image,
+)
 from app.utilities.flash import flash
-from app.utilities.phone import normalize_phone
 
 from . import router, templates
+
+logger = logging.getLogger(__name__)
 
 AMENITY_OPTIONS = tuple(
     (value, label)
@@ -29,21 +35,7 @@ AMENITY_OPTIONS = tuple(
 VALID_AMENITIES = {value for value, _ in AMENITY_OPTIONS}
 PROPERTY_TYPES = ("house", "apartment", "studio", "room", "townhouse", "other")
 AREAS = ("st_augustine", "mount_hope")
-UPLOAD_DIR = Path("app/static/img")
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
-ALLOWED_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
-ALLOWED_IMAGE_CONTENT_TYPES = {"image/jpeg", "image/jpg", "image/png", "image/webp"}
-IMAGE_FORMATS = {
-    ".jpg": "JPEG",
-    ".jpeg": "JPEG",
-    ".png": "PNG",
-    ".webp": "WEBP",
-}
-IMAGE_CONTENT_TYPES = {
-    "JPEG": {"image/jpeg", "image/jpg"},
-    "PNG": {"image/png"},
-    "WEBP": {"image/webp"},
-}
 
 DEFAULT_VALUES = {
     "title": "",
@@ -53,13 +45,12 @@ DEFAULT_VALUES = {
     "address": "",
     "price": "",
     "security_deposit": "",
-    "utilities_included": "no",
     "contact_phone": "",
     "contact_email": "",
     "photos": "",
 }
 
-EMAIL_ADAPTER = TypeAdapter(EmailStr)
+EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 async def _landlord_or_redirect(
@@ -130,56 +121,24 @@ def _validate(values: dict[str, Any]) -> tuple[dict[str, str], int, int]:
                 errors["security_deposit"] = "Security deposit cannot be negative."
 
     email = values["contact_email"]
-    if email:
-        try:
-            values["contact_email"] = str(EMAIL_ADAPTER.validate_python(email))
-        except ValidationError:
-            errors["contact_email"] = "Enter a valid email address."
-
-    phone = values["contact_phone"]
-    if phone:
-        try:
-            values["contact_phone"] = normalize_phone(phone).removeprefix("+")
-        except ValueError as exc:
-            errors["contact_phone"] = str(exc)
-
-    if values["property_type"] not in PROPERTY_TYPES:
-        errors["property_type"] = "Select a valid property type."
-    if values["utilities_included"] not in {"yes", "no"}:
-        errors["utilities_included"] = "Select yes or no for utilities included."
-
-    invalid_amenities = [
-        amenity for amenity in values["amenities"] if amenity not in VALID_AMENITIES
-    ]
-    if invalid_amenities:
-        errors["amenities"] = "Select only amenities listed in the form."
+    if email and not EMAIL_PATTERN.fullmatch(email):
+        errors["contact_email"] = "Enter a valid email address."
 
     return errors, price, deposit
 
 
-def _allowed_image_suffix(upload: UploadFile) -> str | None:
-    suffix = Path(upload.filename or "").suffix.lower()
-    content_type = (upload.content_type or "").lower()
-    if suffix not in ALLOWED_IMAGE_SUFFIXES:
-        return None
-    if content_type and content_type not in ALLOWED_IMAGE_CONTENT_TYPES:
-        return None
-    return suffix
-
-
 async def _read_images(
     uploads: list[UploadFile],
-) -> tuple[list[tuple[str, bytes]], dict[str, str]]:
-    prepared: list[tuple[str, bytes]] = []
+) -> tuple[list[bytes], dict[str, str]]:
+    """Read uploads and validate/re-encode each one with Pillow.
+
+    The decision is based on the real file bytes, not the filename suffix or
+    the client-supplied Content-Type. Re-encoding strips EXIF (incl. GPS).
+    """
+    prepared: list[bytes] = []
     errors: dict[str, str] = {}
     for upload in uploads:
         if not upload.filename:
-            await upload.close()
-            continue
-
-        suffix = _allowed_image_suffix(upload)
-        if suffix is None:
-            errors["photos"] = "Only JPG, JPEG, PNG, and WebP images are allowed."
             await upload.close()
             continue
 
@@ -188,48 +147,44 @@ async def _read_images(
         if len(content) > MAX_IMAGE_BYTES:
             errors["photos"] = f"{upload.filename} is larger than 5MB."
             continue
-
         try:
-            with Image.open(BytesIO(content)) as image:
-                image_format = image.format
-                image.verify()
-        except (
-            Image.DecompressionBombError,
-            OSError,
-            UnidentifiedImageError,
-            ValueError,
-        ):
-            errors["photos"] = f"{upload.filename} is not a valid image."
-            continue
-
-        content_type = (upload.content_type or "").lower()
-        if (
-            image_format != IMAGE_FORMATS[suffix]
-            or (
-                content_type
-                and content_type not in IMAGE_CONTENT_TYPES[image_format]
-            )
-        ):
-            errors["photos"] = (
-                f"{upload.filename} contents do not match its file type."
-            )
-            continue
-        prepared.append((suffix, content))
+            prepared.append(process_image(content))
+        except InvalidImage:
+            errors["photos"] = "Only JPG, JPEG, PNG, and WebP images are allowed."
 
     return prepared, errors
 
 
-def _save_images(prepared: list[tuple[str, bytes]]) -> list[Path]:
-    saved: list[Path] = []
-    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    for suffix, content in prepared:
-        while True:
-            path = UPLOAD_DIR / f"{uuid.uuid4().hex}{suffix}"
-            if not path.exists():
-                break
-        path.write_bytes(content)
-        saved.append(path)
-    return saved
+def _save_images(prepared: list[bytes], landlord_id: int) -> list[str]:
+    """Store images in the public area and return their storage keys."""
+    store = storage.get_public_storage()
+    keys: list[str] = []
+    try:
+        for content in prepared:
+            key = f"listings/{landlord_id}/{uuid.uuid4().hex}{IMAGE_SUFFIX}"
+            store.put(
+                key,
+                content,
+                IMAGE_CONTENT_TYPE,
+                storage.PUBLIC_CACHE_CONTROL,
+            )
+            keys.append(key)
+    except Exception:
+        _discard_images(keys)
+        raise
+    return keys
+
+
+def _discard_images(keys: list[str]) -> None:
+    """Best-effort delete of stored images. Legacy bare filenames are skipped."""
+    store = storage.get_public_storage()
+    for key in keys:
+        if "/" not in key:
+            continue
+        try:
+            store.delete(key)
+        except Exception:  # cleanup must never break the request
+            logger.warning("Could not delete stored image %s", key, exc_info=True)
 
 
 def _render_form(
@@ -252,7 +207,7 @@ def _render_form(
         existing_photos = [
             {
                 "name": name,
-                "url": str(request.url_for("static", path=f"img/{name}")),
+                "url": listing_photo_url(request, name),
             }
             for name in listing.photos.split(",")
             if name and name not in removed
@@ -319,7 +274,7 @@ async def landlord_listing_new_action(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
         )
 
-    saved_images = _save_images(prepared_images)
+    saved_images = _save_images(prepared_images, user.id)
     body = accommodation.ListingBody(
         title=values["title"],
         description=values["description"],
@@ -328,18 +283,16 @@ async def landlord_listing_new_action(
         address=values["address"],
         price=price,
         security_deposit=deposit,
-        utilities_included=values["utilities_included"],
-        amenities=",".join(values["amenities"]),
+        amenities=",".join(amenity for amenity in values["amenities"] if amenity in VALID_AMENITIES),
         contact_phone=values["contact_phone"],
         contact_email=values["contact_email"],
-        photos=",".join(path.name for path in saved_images),
+        photos=",".join(saved_images),
     )
 
     try:
         result = accommodation.submit(body, user)
     except HTTPException as exc:
-        for path in saved_images:
-            path.unlink(missing_ok=True)
+        _discard_images(saved_images)
         detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
         return _render_form(
             request,
@@ -457,11 +410,11 @@ async def landlord_listing_edit_action(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
         )
 
-    saved_images = _save_images(prepared_images)
+    saved_images = _save_images(prepared_images, user.id)
     retained_photos = [
         name for name in existing_photo_names if name not in removed_photos
     ]
-    photos = ",".join([*retained_photos, *(path.name for path in saved_images)])
+    photos = ",".join([*retained_photos, *saved_images])
     result = listing_service.update_listing(
         user.id,
         listing_id,
@@ -472,15 +425,13 @@ async def landlord_listing_edit_action(
         address=values["address"],
         price=price,
         security_deposit=deposit,
-        utilities_included=values["utilities_included"],
         amenities=values["amenities"],
         contact_phone=values["contact_phone"],
         contact_email=values["contact_email"],
         photos=photos,
     )
     if not result.get("ok"):
-        for path in saved_images:
-            path.unlink(missing_ok=True)
+        _discard_images(saved_images)
         code = result.get("code")
         status_code = 404 if code == "not_found" else 403 if code == "forbidden" else 400
         return _render_form(
@@ -492,6 +443,8 @@ async def landlord_listing_edit_action(
             status_code=status_code,
         )
 
+    # The update succeeded, so photos the landlord removed can be deleted.
+    _discard_images(removed_photos)
     flash(request, "Listing updated successfully.", "success")
     return RedirectResponse(
         url=request.url_for("landlord_listings_view"),
