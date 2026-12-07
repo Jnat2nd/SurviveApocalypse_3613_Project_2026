@@ -55,6 +55,21 @@ _CONVERSATION_COLUMN_DEFINITIONS = {
     "participant_two_deleted_at": "VARCHAR",
 }
 
+_CONVERSATION_MESSAGE_COLUMN_DEFINITIONS = {
+    "delivered_at": "VARCHAR",
+    "deleted_for_sender_at": "VARCHAR",
+    "deleted_for_everyone_at": "VARCHAR",
+    "attachment_path": "VARCHAR",
+    "attachment_name": "VARCHAR",
+    "attachment_content_type": "VARCHAR",
+    "attachment_size": "INTEGER",
+}
+
+_CONVERSATION_COLUMN_DEFINITIONS = {
+    "participant_one_deleted_at": "VARCHAR",
+    "participant_two_deleted_at": "VARCHAR",
+}
+
 
 def _add_missing_listing_columns() -> None:
     existing = {column["name"] for column in inspect(engine).get_columns("listing")}

@@ -2,7 +2,14 @@ from fastapi import BackgroundTasks, Form, HTTPException, Request, UploadFile, s
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
 from app.dependencies.auth import AuthDep
-from app.services import messaging, notifications, storage
+from app.services import messaging, notifications
+
+from fastapi import Form, HTTPException, Request, UploadFile, status
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+
+from app.dependencies.auth import AuthDep
+from app.services import messaging
+
 from app.utilities.flash import flash
 
 from . import router, templates
@@ -53,7 +60,6 @@ async def message_thread_view(
             ),
         },
     )
-
 
 @router.get(
     "/app/messages/{conversation_id}/updates",
@@ -231,29 +237,11 @@ async def message_attachment_view(message_id: int, user: AuthDep):
     attachment = messaging.get_attachment(user.id, message_id)
     if attachment is None:
         raise HTTPException(status_code=404, detail="attachment not found")
-    inline = attachment["content_type"].startswith(("image/", "video/", "audio/"))
-    store = storage.get_private_storage()
-    # B2: the caller was authorised above, so hand them a short-lived presigned URL.
-    url = store.presigned_url(
-        attachment["key"],
-        expires=120,
-        filename=attachment["filename"],
-        content_type=attachment["content_type"],
-        inline=inline,
-    )
-    if url is not None:
-        return RedirectResponse(
-            url=url,
-            status_code=status.HTTP_307_TEMPORARY_REDIRECT,
-            headers={"Cache-Control": "private, no-store"},
-        )
-    # Local disk (development / tests): stream the file directly.
-    path = store.local_path(attachment["key"])
-    if path is None:
-        raise HTTPException(status_code=404, detail="attachment not found")
     return FileResponse(
-        path=path,
+        path=attachment["path"],
         media_type=attachment["content_type"],
         filename=attachment["filename"],
-        content_disposition_type="inline" if inline else "attachment",
+        content_disposition_type="inline"
+        if attachment["content_type"].startswith(("image/", "video/", "audio/"))
+        else "attachment",
     )

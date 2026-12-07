@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import re
 from datetime import datetime, timezone
 from io import BytesIO
@@ -11,25 +10,17 @@ from typing import Any
 from uuid import uuid4
 from zipfile import BadZipFile, ZipFile
 
+from PIL import Image, UnidentifiedImageError
 from sqlmodel import Session, or_, select
 
 from app.database import engine
 from app.models.conversation import Conversation, ConversationMessage
 from app.models.listing import Listing
 from app.models.user import User
-from app.services import storage
 from app.services.housing_auth import is_eligible_student
-from app.services.images import (
-    IMAGE_CONTENT_TYPE,
-    IMAGE_SUFFIX,
-    InvalidImage,
-    process_image,
-)
 from app.services.lifecycle import messageable
 
-logger = logging.getLogger(__name__)
-
-IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
+MESSAGES_UPLOAD_DIR = Path("app/uploads/messages")
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 ATTACHMENT_TYPES: dict[str, dict[str, str]] = {
     ".jpg": {"image/jpeg": "image"},
@@ -62,6 +53,15 @@ def _is_deleted_for(conversation: Conversation, user_id: int) -> bool:
         return conversation.participant_two_deleted_at is not None
     return True
 
+
+def _message_visible_to(message: ConversationMessage, user_id: int) -> bool:
+    return (
+        message.deleted_for_everyone_at is None
+        and not (
+            message.sender_id == user_id
+            and message.deleted_for_sender_at is not None
+        )
+    )
 
 def _set_deleted_for(conversation: Conversation, user_id: int) -> bool:
     if user_id == conversation.participant_one_id:
@@ -97,7 +97,23 @@ def _safe_filename(filename: str) -> str:
 
 
 def _valid_attachment_content(suffix: str, content: bytes) -> bool:
-    # Images are validated and re-encoded by Pillow in _store_attachment.
+    if suffix in {".jpg", ".jpeg"}:
+        expected_format = "JPEG"
+    elif suffix == ".png":
+        expected_format = "PNG"
+    elif suffix == ".webp":
+        expected_format = "WEBP"
+    else:
+        expected_format = None
+    if expected_format is not None:
+        try:
+            with Image.open(BytesIO(content)) as image:
+                if image.format != expected_format or image.width * image.height > 50_000_000:
+                    return False
+                image.verify()
+            return True
+        except (UnidentifiedImageError, OSError, ValueError):
+            return False
     if suffix == ".mp4":
         return len(content) >= 12 and content[4:8] == b"ftyp"
     if suffix == ".webm":
@@ -132,15 +148,10 @@ def _attachment_data(message: ConversationMessage) -> dict[str, Any]:
 
 
 def _store_attachment(
-    conversation_id: int,
     filename: str,
     content_type: str,
     content: bytes,
-) -> tuple[str, str, str, int] | dict[str, Any]:
-    """Validate and store an attachment in the private area.
-
-    Returns ``(key, display_name, content_type, size)`` or an error dict.
-    """
+) -> tuple[str, str, str] | dict[str, Any]:
     safe_name = _safe_filename(filename)
     suffix = Path(safe_name).suffix.lower()
     allowed_types = ATTACHMENT_TYPES.get(suffix)
@@ -177,29 +188,17 @@ def _store_attachment(
             "code": "invalid_attachment",
             "error": "Attachments must be 10 MB or smaller.",
         }
-    if suffix in IMAGE_SUFFIXES:
-        # Validate the real bytes and strip EXIF (incl. GPS) by re-encoding.
-        try:
-            content = process_image(content)
-        except InvalidImage:
-            return {
-                "ok": False,
-                "code": "invalid_attachment",
-                "error": "The uploaded file is not a valid supported file.",
-            }
-        suffix = IMAGE_SUFFIX
-        normalized_type = IMAGE_CONTENT_TYPE
-        safe_name = f"{Path(safe_name).stem}{IMAGE_SUFFIX}"
-    elif not _valid_attachment_content(suffix, content):
+    if not _valid_attachment_content(suffix, content):
         return {
             "ok": False,
             "code": "invalid_attachment",
             "error": "The uploaded file is not a valid supported file.",
         }
 
-    key = f"messages/{conversation_id}/{uuid4().hex}{suffix}"
-    storage.get_private_storage().put(key, content, normalized_type)
-    return key, safe_name, normalized_type, len(content)
+    stored_name = f"{uuid4().hex}{suffix}"
+    MESSAGES_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    (MESSAGES_UPLOAD_DIR / stored_name).write_bytes(content)
+    return stored_name, safe_name, normalized_type
 
 
 def _listing_conversation(
@@ -429,6 +428,11 @@ def list_conversations(user_id: int) -> list[dict[str, Any]]:
                 .where(ConversationMessage.conversation_id == conversation.id)
                 .order_by(ConversationMessage.created_at.desc(), ConversationMessage.id.desc())
             ).all()
+            messages = [
+                message for message in messages
+                if _message_visible_to(message, user_id)
+            ]
+
             delivered_at = _now()
             for message in messages:
                 if message.sender_id != user_id and message.delivered_at is None:
@@ -491,6 +495,10 @@ def get_conversation(user_id: int, conversation_id: int) -> dict[str, Any] | Non
             .where(ConversationMessage.conversation_id == conversation.id)
             .order_by(ConversationMessage.created_at, ConversationMessage.id)
         ).all()
+        messages = [
+            message for message in messages
+            if _message_visible_to(message, user_id)
+        ]
         read_at = _now()
         changed = False
         for message in messages:
@@ -595,7 +603,7 @@ def send_message(
             )
         stored_attachment = None
         if attachment is not None:
-            stored_attachment = _store_attachment(conversation.id, *attachment)
+            stored_attachment = _store_attachment(*attachment)
             if isinstance(stored_attachment, dict):
                 return stored_attachment
         message = ConversationMessage(
@@ -606,19 +614,14 @@ def send_message(
             attachment_path=stored_attachment[0] if stored_attachment else None,
             attachment_name=stored_attachment[1] if stored_attachment else None,
             attachment_content_type=stored_attachment[2] if stored_attachment else None,
-            attachment_size=stored_attachment[3] if stored_attachment else None,
+            attachment_size=len(attachment[2]) if attachment is not None else None,
         )
         session.add(message)
         try:
             session.commit()
         except Exception:
             if stored_attachment is not None:
-                try:
-                    storage.get_private_storage().delete(stored_attachment[0])
-                except Exception:  # keep the original commit error
-                    logger.warning(
-                        "Could not delete attachment %s", stored_attachment[0], exc_info=True
-                    )
+                (MESSAGES_UPLOAD_DIR / stored_attachment[0]).unlink(missing_ok=True)
             raise
         session.refresh(message)
         return {
@@ -651,7 +654,7 @@ def delete_message(
             "error": "scope must be 'me' or 'everyone'",
         }
 
-    attachment_key: str | None = None
+    attachment_path = None
     with Session(engine) as session:
         message = session.get(ConversationMessage, message_id)
         conversation = session.get(Conversation, conversation_id)
@@ -665,7 +668,7 @@ def delete_message(
             }
             or _is_deleted_for(conversation, user_id)
             or message.sender_id != user_id
-            or message.deleted_for_everyone_at is not None
+            or not _message_visible_to(message, user_id)
         ):
             return {
                 "ok": False,
@@ -676,7 +679,7 @@ def delete_message(
         if scope == "me":
             message.deleted_for_sender_at = _now()
         else:
-            attachment_key = message.attachment_path
+            attachment_path = message.attachment_path
             message.deleted_for_everyone_at = _now()
             message.body = ""
             message.attachment_path = None
@@ -686,15 +689,9 @@ def delete_message(
         session.add(message)
         session.commit()
 
-    if attachment_key is not None:
-        try:
-            storage.get_private_storage().delete(attachment_key)
-        except Exception:
-            logger.warning(
-                "Could not delete message attachment %s",
-                attachment_key,
-                exc_info=True,
-            )
+    if attachment_path is not None:
+        stored_name = Path(attachment_path).name
+        (MESSAGES_UPLOAD_DIR / stored_name).unlink(missing_ok=True)
     return {"ok": True}
 
 
@@ -704,20 +701,39 @@ def get_attachment(
 ) -> dict[str, Any] | None:
     with Session(engine) as session:
         message = session.get(ConversationMessage, message_id)
+
         if message is None or message.attachment_path is None:
             return None
-        conversation = session.get(Conversation, message.conversation_id)
-        if conversation is None or user_id not in {
-            conversation.participant_one_id,
-            conversation.participant_two_id,
-        } or _is_deleted_for(conversation, user_id):
+
+        conversation = session.get(
+            Conversation,
+            message.conversation_id,
+        )
+
+        if (
+            conversation is None
+            or user_id
+            not in {
+                conversation.participant_one_id,
+                conversation.participant_two_id,
+            }
+            or _is_deleted_for(conversation, user_id)
+            or not _message_visible_to(message, user_id)
+        ):
             return None
-        key = message.attachment_path
-        # Reject anything that is not a plain key (no traversal, no absolute paths).
-        if key.startswith("/") or ".." in key.split("/") or "\\" in key:
+
+        stored_name = Path(message.attachment_path).name
+
+        if stored_name != message.attachment_path:
             return None
+
+        path = MESSAGES_UPLOAD_DIR / stored_name
+
+        if not path.is_file():
+            return None
+
         return {
-            "key": key,
+            "path": path,
             "filename": message.attachment_name,
             "content_type": message.attachment_content_type,
         }

@@ -1,5 +1,6 @@
 import re
 from pathlib import Path
+from urllib.parse import urlencode
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Depends, Request, Query, status
@@ -12,6 +13,7 @@ from . import router, templates
 
 LISTING_IMAGE_DIR = Path("app/static/img")
 LISTING_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
+LISTINGS_PAGE_SIZE = 10
 _KEY_PATTERN = re.compile(r"^(?:[A-Za-z0-9_\-]+/)+[A-Za-z0-9_\-]+\.[A-Za-z0-9]+$")
 
 
@@ -152,6 +154,8 @@ async def student_listings_view(
         listings.sort(key=lambda item: int(item["price"]))
     elif sort == "price_desc":
         listings.sort(key=lambda item: int(item["price"]), reverse=True)
+    elif listings:
+        listings.sort(key=lambda item: int(item["id"]), reverse=True)
 
     area_options = [
         {"value": "st_augustine", "label": "St. Augustine"},

@@ -7,8 +7,6 @@ from sqlmodel import create_engine
 
 import app.database as database_module
 from app.services import messaging as messaging_service
-from app.services import storage
-from app.services.storage import LocalStorage
 
 
 def _active_listing(api):
@@ -82,7 +80,151 @@ def test_student_and_landlord_exchange_listing_messages(api):
         "Is the room available?",
         "Yes, it is available.",
     ]
+
     assert messages[-1]["read_at"] is not None
+
+    assert "Delete for me" in chat_page.text
+    assert "Delete for everyone" in chat_page.text
+    assert (
+        f"/app/messages/{conversation_id}/messages/{messages[0]['id']}/delete"
+        in chat_page.text
+    )
+    assert (
+        f"/app/messages/{conversation_id}/messages/{messages[1]['id']}/delete"
+        not in chat_page.text
+    )
+    assert messages[-1]["read_at"] is not None
+
+
+def test_sender_can_delete_a_message_for_themselves_only(api):
+    listing = _active_listing(api)
+    started = api.client.post(
+        "/api/conversations",
+        json={"listing_id": listing["id"], "body": "Keep this for the recipient"},
+        headers=api.headers_for("student"),
+    )
+    conversation_id = started.json()["conversation_id"]
+    message_id = started.json()["message_id"]
+    student_id = api.user_id("student@example.com", "stud-dev")
+    landlord_id = api.user_id("landlord@example.com", "land-dev")
+
+    unauthorized = messaging_service.delete_message(
+        landlord_id, conversation_id, message_id, "everyone"
+    )
+    assert unauthorized["code"] == "not_found"
+
+    deleted = messaging_service.delete_message(
+        student_id, conversation_id, message_id, "me"
+    )
+    assert deleted == {"ok": True}
+    assert messaging_service.get_conversation(student_id, conversation_id)["messages"] == []
+    recipient_messages = messaging_service.get_conversation(
+        landlord_id, conversation_id
+    )["messages"]
+    assert [message["body"] for message in recipient_messages] == [
+        "Keep this for the recipient"
+    ]
+    assert messaging_service.list_conversations(student_id)[0]["last_message"] == ""
+    assert messaging_service.list_conversations(landlord_id)[0]["last_message"] == (
+        "Keep this for the recipient"
+    )
+
+
+def test_sender_can_delete_a_message_for_everyone_through_the_web_route(api):
+    listing = _active_listing(api)
+    started = api.client.post(
+        "/api/conversations",
+        json={"listing_id": listing["id"], "body": "Remove this for both users"},
+        headers=api.headers_for("student"),
+    )
+    conversation_id = started.json()["conversation_id"]
+    message_id = started.json()["message_id"]
+    student_login = api.login("student@example.com", "stud-dev")
+    api.client.cookies.set("access_token", student_login.json()["access_token"])
+
+    deleted = api.client.post(
+        f"/app/messages/{conversation_id}/messages/{message_id}/delete",
+        data={"scope": "everyone"},
+    )
+
+    assert deleted.status_code == 200
+    assert deleted.json() == {"ok": True}
+    student_id = api.user_id("student@example.com", "stud-dev")
+    landlord_id = api.user_id("landlord@example.com", "land-dev")
+    assert messaging_service.get_conversation(student_id, conversation_id)["messages"] == []
+    assert messaging_service.get_conversation(landlord_id, conversation_id)["messages"] == []
+
+
+def test_delete_for_everyone_removes_message_attachment(api, tmp_path, monkeypatch):
+    monkeypatch.setattr(messaging_service, "MESSAGES_UPLOAD_DIR", tmp_path)
+    listing = _active_listing(api)
+    started = api.client.post(
+        "/api/conversations",
+        json={"listing_id": listing["id"], "body": "Initial message"},
+        headers=api.headers_for("student"),
+    )
+    conversation_id = started.json()["conversation_id"]
+    student_id = api.user_id("student@example.com", "stud-dev")
+    landlord_id = api.user_id("landlord@example.com", "land-dev")
+    attachment_message = messaging_service.send_message(
+        student_id,
+        conversation_id,
+        "",
+        attachment=(
+            "voice-note.webm",
+            "audio/webm",
+            b"\x1a\x45\xdf\xa3voice-note-audio",
+        ),
+    )
+    attachment_path = next(tmp_path.iterdir())
+
+    deleted = messaging_service.delete_message(
+        student_id,
+        conversation_id,
+        attachment_message["message_id"],
+        "everyone",
+    )
+
+    assert deleted == {"ok": True}
+    assert not attachment_path.exists()
+    assert messaging_service.get_attachment(
+        landlord_id, attachment_message["message_id"]
+    ) is None
+    student_messages = messaging_service.get_conversation(
+        student_id, conversation_id
+    )["messages"]
+    assert len(student_messages) == 1
+    assert student_messages[0]["body"] == "Initial message"
+    landlord_messages = messaging_service.get_conversation(
+        landlord_id, conversation_id
+    )["messages"]
+    assert len(landlord_messages) == 1
+    assert landlord_messages[0]["body"] == "Initial message"
+
+
+def test_live_thread_updates_are_rendered_for_participants_only(api):
+    listing = _active_listing(api)
+    started = api.client.post(
+        "/api/conversations",
+        json={"listing_id": listing["id"], "body": "A message for live updates"},
+        headers=api.headers_for("student"),
+    )
+    assert started.status_code == 201
+    conversation_id = started.json()["conversation_id"]
+    message_id = started.json()["message_id"]
+
+    landlord_login = api.login("landlord@example.com", "land-dev")
+    api.client.cookies.set("access_token", landlord_login.json()["access_token"])
+    updates = api.client.get(f"/app/messages/{conversation_id}/updates")
+
+    assert updates.status_code == 200
+    assert f'data-message-id="{message_id}"' in updates.text
+    assert "A message for live updates" in updates.text
+
+    outsider_login = api.login("landlord2@example.com", "land-dev")
+    api.client.cookies.set("access_token", outsider_login.json()["access_token"])
+    outsider_updates = api.client.get(f"/app/messages/{conversation_id}/updates")
+    assert outsider_updates.status_code == 404
 
 
 def test_conversation_access_is_limited_to_participants(api):
@@ -405,7 +547,7 @@ def test_image_video_and_document_attachments_are_private_and_rendered(
     tmp_path,
     monkeypatch,
 ):
-    monkeypatch.setattr(storage, "get_private_storage", lambda: LocalStorage(tmp_path))
+    monkeypatch.setattr(messaging_service, "MESSAGES_UPLOAD_DIR", tmp_path)
     listing = _active_listing(api)
     started = api.client.post(
         "/api/conversations",
@@ -426,7 +568,7 @@ def test_image_video_and_document_attachments_are_private_and_rendered(
     )
     assert image_send.status_code == 200
     assert '<img src="/app/messages/attachments/' in image_send.text
-    assert 'alt="room.webp"' in image_send.text
+    assert 'alt="room.png"' in image_send.text
 
     video_send = api.client.post(
         f"/app/messages/{conversation_id}/send",
@@ -478,7 +620,7 @@ def test_image_video_and_document_attachments_are_private_and_rendered(
 
 
 def test_voice_note_recording_controls_and_audio_messages(api, tmp_path, monkeypatch):
-    monkeypatch.setattr(storage, "get_private_storage", lambda: LocalStorage(tmp_path))
+    monkeypatch.setattr(messaging_service, "MESSAGES_UPLOAD_DIR", tmp_path)
     listing = _active_listing(api)
     started = api.client.post(
         "/api/conversations",
@@ -522,7 +664,7 @@ def test_voice_note_recording_controls_and_audio_messages(api, tmp_path, monkeyp
 
 
 def test_invalid_attachment_is_rejected(api, tmp_path, monkeypatch):
-    monkeypatch.setattr(storage, "get_private_storage", lambda: LocalStorage(tmp_path))
+    monkeypatch.setattr(messaging_service, "MESSAGES_UPLOAD_DIR", tmp_path)
     listing = _active_listing(api)
     started = api.client.post(
         "/api/conversations",
@@ -540,7 +682,7 @@ def test_invalid_attachment_is_rejected(api, tmp_path, monkeypatch):
         "code": "invalid_attachment",
         "error": "The uploaded file is not a valid supported file.",
     }
-    assert [f for f in tmp_path.rglob('*') if f.is_file()] == []
+    assert list(tmp_path.iterdir()) == []
 
     oversized = messaging_service.send_message(
         api.user_id("student@example.com", "stud-dev"),
@@ -557,7 +699,7 @@ def test_invalid_attachment_is_rejected(api, tmp_path, monkeypatch):
         "code": "invalid_attachment",
         "error": "Attachments must be 10 MB or smaller.",
     }
-    assert [f for f in tmp_path.rglob('*') if f.is_file()] == []
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_existing_conversation_message_table_gets_new_columns(monkeypatch):
@@ -585,6 +727,8 @@ def test_existing_conversation_message_table_gets_new_columns(monkeypatch):
         }
         assert {
             "delivered_at",
+            "deleted_for_sender_at",
+            "deleted_for_everyone_at",
             "attachment_path",
             "attachment_name",
             "attachment_content_type",
@@ -622,101 +766,3 @@ def test_existing_conversation_table_gets_participant_delete_columns(monkeypatch
         }.issubset(columns)
     finally:
         legacy_engine.dispose()
-
-
-class _SigningStore(LocalStorage):
-    """Local store that pretends to be B2 by returning a presigned-style URL."""
-
-    def __init__(self, root):
-        super().__init__(root)
-        self.signed_keys = []
-
-    def presigned_url(self, key, **kwargs):
-        self.signed_keys.append((key, kwargs))
-        return f"https://b2.example.com/signed/{key}?X-Amz-Expires={kwargs['expires']}"
-
-
-def test_private_attachment_download_redirects_participants_to_a_presigned_url(
-    api,
-    tmp_path,
-    monkeypatch,
-):
-    store = _SigningStore(tmp_path)
-    monkeypatch.setattr(storage, "get_private_storage", lambda: store)
-    listing = _active_listing(api)
-    started = api.client.post(
-        "/api/conversations",
-        json={"listing_id": listing["id"], "body": "Hello"},
-        headers=api.headers_for("student"),
-    )
-    conversation_id = started.json()["conversation_id"]
-    api.client.cookies.set(
-        "access_token",
-        api.login("student@example.com", "stud-dev").json()["access_token"],
-    )
-    sent = api.client.post(
-        f"/app/messages/{conversation_id}/send",
-        data={"body": "Voice"},
-        files={"attachment": ("note.webm", b"\x1a\x45\xdf\xa3audio", "audio/webm")},
-        follow_redirects=True,
-    )
-    assert sent.status_code == 200
-    attachment_url = "/app/messages/attachments/" + (
-        sent.text.rsplit("/app/messages/attachments/", 1)[1].split('"', 1)[0]
-    )
-
-    redirect = api.client.get(attachment_url, follow_redirects=False)
-
-    assert redirect.status_code == 307
-    assert redirect.headers["location"].startswith("https://b2.example.com/signed/messages/")
-    assert "X-Amz-Expires=120" in redirect.headers["location"]
-    assert redirect.headers["cache-control"] == "private, no-store"
-    key, kwargs = store.signed_keys[-1]
-    assert key.startswith(f"messages/{conversation_id}/") and key.endswith(".webm")
-    assert kwargs["inline"] is True
-    assert kwargs["filename"] == "note.webm"
-
-    # Someone outside the conversation is refused and never gets a signed URL.
-    signed_before = len(store.signed_keys)
-    api.client.cookies.set(
-        "access_token",
-        api.login("landlord2@example.com", "land-dev").json()["access_token"],
-    )
-    forbidden = api.client.get(attachment_url, follow_redirects=False)
-    assert forbidden.status_code == 404
-    assert len(store.signed_keys) == signed_before
-
-
-def test_attachment_keys_that_try_to_escape_are_never_served(api, tmp_path, monkeypatch):
-    store = _SigningStore(tmp_path)
-    monkeypatch.setattr(storage, "get_private_storage", lambda: store)
-    listing = _active_listing(api)
-    started = api.client.post(
-        "/api/conversations",
-        json={"listing_id": listing["id"], "body": "Hello"},
-        headers=api.headers_for("student"),
-    )
-    student_id = api.user_id("student@example.com", "stud-dev")
-    conversation_id = started.json()["conversation_id"]
-    from sqlmodel import Session
-
-    from app.database import engine
-    from app.models.conversation import ConversationMessage
-
-    with Session(engine) as session:
-        message = ConversationMessage(
-            conversation_id=conversation_id,
-            sender_id=student_id,
-            body="x",
-            created_at="2099-01-01T00:00:00+00:00",
-            attachment_path="../../etc/passwd",
-            attachment_name="passwd",
-            attachment_content_type="text/plain",
-            attachment_size=1,
-        )
-        session.add(message)
-        session.commit()
-        session.refresh(message)
-        message_id = message.id
-
-    assert messaging_service.get_attachment(student_id, message_id) is None
