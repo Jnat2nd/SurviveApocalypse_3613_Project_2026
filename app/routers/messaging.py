@@ -237,6 +237,8 @@ async def message_attachment_view(message_id: int, user: AuthDep):
     attachment = messaging.get_attachment(user.id, message_id)
     if attachment is None:
         raise HTTPException(status_code=404, detail="attachment not found")
+    if attachment.get("url"):
+        return RedirectResponse(attachment["url"], status_code=303)
     return FileResponse(
         path=attachment["path"],
         media_type=attachment["content_type"],

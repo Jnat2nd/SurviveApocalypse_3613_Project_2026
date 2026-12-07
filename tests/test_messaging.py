@@ -176,7 +176,7 @@ def test_delete_for_everyone_removes_message_attachment(api, tmp_path, monkeypat
             b"\x1a\x45\xdf\xa3voice-note-audio",
         ),
     )
-    attachment_path = next(tmp_path.iterdir())
+    attachment_path = next(path for path in tmp_path.rglob("*") if path.is_file())
 
     deleted = messaging_service.delete_message(
         student_id,
@@ -200,6 +200,88 @@ def test_delete_for_everyone_removes_message_attachment(api, tmp_path, monkeypat
     )["messages"]
     assert len(landlord_messages) == 1
     assert landlord_messages[0]["body"] == "Initial message"
+
+
+def test_message_attachment_uses_private_storage_provider(api, monkeypatch):
+    class FakePrivateStorage:
+        def __init__(self):
+            self.puts = []
+            self.deleted = []
+
+        def put(self, key, data, content_type, cache_control=None):
+            self.puts.append((key, data, content_type))
+
+        def delete(self, key):
+            self.deleted.append(key)
+
+        def presigned_url(
+            self,
+            key,
+            *,
+            expires=120,
+            filename=None,
+            content_type=None,
+            inline=True,
+            **kwargs,
+        ):
+            assert key.startswith("messages/")
+            assert expires == 120
+            assert filename == "floor-plan.pdf"
+            assert content_type == "application/pdf"
+            assert inline is True
+            return f"https://private.example/{key}?expires={expires}"
+
+        def local_path(self, key):
+            return None
+
+    fake_store = FakePrivateStorage()
+    monkeypatch.setattr(
+        messaging_service.storage,
+        "get_private_storage",
+        lambda: fake_store,
+    )
+
+    listing = _active_listing(api)
+    started = api.client.post(
+        "/api/conversations",
+        json={"listing_id": listing["id"], "body": "Hello"},
+        headers=api.headers_for("student"),
+    )
+    conversation_id = started.json()["conversation_id"]
+    student_id = api.user_id("student@example.com", "stud-dev")
+    sent = messaging_service.send_message(
+        student_id,
+        conversation_id,
+        "",
+        attachment=("floor-plan.pdf", "application/pdf", b"%PDF-fake"),
+    )
+
+    assert len(fake_store.puts) == 1
+    key, data, content_type = fake_store.puts[0]
+    assert key.startswith(f"messages/{conversation_id}/")
+    assert data == b"%PDF-fake"
+    assert content_type == "application/pdf"
+
+    student_login = api.login("student@example.com", "stud-dev")
+    api.client.cookies.set(
+        "access_token",
+        student_login.json()["access_token"],
+    )
+    download = api.client.get(
+        f"/app/messages/attachments/{sent['message_id']}",
+        follow_redirects=False,
+    )
+    assert download.status_code == 303
+    assert download.headers["location"].startswith("https://private.example/messages/")
+
+    deleted = messaging_service.delete_message(
+        student_id,
+        conversation_id,
+        sent["message_id"],
+        "everyone",
+    )
+    assert deleted == {"ok": True}
+    assert fake_store.deleted == [key]
 
 
 def test_live_thread_updates_are_rendered_for_participants_only(api):
