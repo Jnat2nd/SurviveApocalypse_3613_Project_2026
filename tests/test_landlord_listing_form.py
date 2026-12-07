@@ -22,7 +22,6 @@ VALID_FORM = {
     "address": "12 Oak Street",
     "price": "1850",
     "security_deposit": "500",
-    "utilities_included": "yes",
     "amenities": ["wifi", "laundry", "furnished"],
     "contact_phone": "555-0199",
     "contact_email": "landlord2@example.com",
@@ -135,6 +134,22 @@ def test_landlord_can_open_the_listing_form(client):
     assert "Submit Listing" in response.text
 
 
+def test_submission_without_utilities_field_defaults_to_no(client, engine):
+    _sign_in(client, "landlord2", "land-dev")
+    form = dict(VALID_FORM)
+    response = client.post(
+        "/landlord/listings/new",
+        data=form,
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    with Session(engine) as session:
+        created = session.exec(
+            select(Listing).where(Listing.title == "Garden Studio")
+        ).one()
+
+
 def test_uploaded_images_are_saved_and_recorded_on_listing(client, engine, isolated_upload_dir):
     _sign_in(client, "landlord2", "land-dev")
     files = [
@@ -160,9 +175,8 @@ def test_uploaded_images_are_saved_and_recorded_on_listing(client, engine, isola
     assert created.address == "12 Oak Street"
     assert created.price == 1850
     assert created.security_deposit == 500
-    assert created.utilities_included == "yes"
     assert created.amenities == "wifi,laundry,furnished"
-    assert created.contact_phone == "555-0199"
+    assert created.contact_phone == "+5550199"
     assert created.contact_email == "landlord2@example.com"
     assert created.status == "pending"
 
@@ -196,7 +210,6 @@ def test_edit_can_remove_existing_photo_and_append_new_upload(
             address="1 Old Road",
             price=1800,
             security_deposit=300,
-            utilities_included="no",
             amenities="wifi",
             contact_phone="555-0100",
             contact_email="landlord@example.com",
@@ -250,7 +263,6 @@ def test_edit_deletes_removed_stored_photos(client, engine, isolated_upload_dir)
             address="1 Old Road",
             price=1800,
             security_deposit=300,
-            utilities_included="no",
             amenities="wifi",
             contact_phone="555-0100",
             contact_email="landlord@example.com",

@@ -13,7 +13,6 @@ class Listing(SQLModel, table=True):
     address: str = ""
     price: int
     security_deposit: int = 0
-    utilities_included: str = "no"
     amenities: str = ""
     contact_phone: str
     contact_email: str

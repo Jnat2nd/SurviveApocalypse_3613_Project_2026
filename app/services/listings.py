@@ -185,7 +185,6 @@ def submit_listing(
     property_type: str = "",
     address: str = "",
     security_deposit: int = 0,
-    utilities_included: str = "no",
 ) -> dict[str, Any]:
     user = get_user(landlord_id)
     if not user or user["role"] != "landlord":
@@ -215,7 +214,6 @@ def submit_listing(
             address=address,
             price=price,
             security_deposit=security_deposit,
-            utilities_included=utilities_included,
             amenities=normalized_amenities,
             contact_phone=contact_phone,
             contact_email=contact_email,
@@ -269,7 +267,6 @@ def update_listing(
     property_type: str = "",
     address: str = "",
     security_deposit: int = 0,
-    utilities_included: str = "no",
     photos: str = "",
 ) -> dict[str, Any]:
     ownership = get_landlord_listing(landlord_id, listing_id)
@@ -303,7 +300,6 @@ def update_listing(
         listing.address = address
         listing.price = price
         listing.security_deposit = security_deposit
-        listing.utilities_included = utilities_included
         listing.amenities = normalized
         listing.contact_phone = contact_phone
         listing.contact_email = contact_email

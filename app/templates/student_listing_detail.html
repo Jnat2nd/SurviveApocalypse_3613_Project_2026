@@ -37,14 +37,11 @@
       <section class="card border-0 shadow-sm mb-4">
         <div class="card-body p-4">
           <h2 class="h5 mb-3">Utilities &amp; Amenities</h2>
-          {% if listing.utilities_included == "yes" %}
-          <span class="badge rounded-pill text-bg-light border text-dark fw-medium px-3 py-2 amenity-chip mb-2">Utilities Included</span>
-          {% endif %}
           <div class="d-flex flex-wrap gap-2">
             {% for amenity in listing.amenity_labels %}
             <span class="badge rounded-pill text-bg-light border text-dark fw-medium px-3 py-2 amenity-chip">{{ amenity | e }}</span>
             {% endfor %}
-            {% if not listing.amenity_labels and listing.utilities_included != "yes" %}
+            {% if not listing.amenity_labels %}
             <span class="text-body-secondary">No utilities or amenities listed.</span>
             {% endif %}
           </div>
