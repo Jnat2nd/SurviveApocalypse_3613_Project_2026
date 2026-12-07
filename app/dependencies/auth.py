@@ -90,6 +90,12 @@ async def get_api_user(request: Request, db: SessionDep) -> User:
     raise credentials_exception
 
 
+async def get_notification_user(request: Request, db: SessionDep) -> User:
+    if request.cookies.get("access_token"):
+        return await get_current_user(request, db)
+    return await get_api_user(request, db)
+
+
 async def is_logged_in(request: Request, db: SessionDep):
     try:
         await get_current_user(request, db)
@@ -101,6 +107,7 @@ async def is_logged_in(request: Request, db: SessionDep):
 IsUserLoggedIn = Annotated[bool, Depends(is_logged_in)]
 AuthDep = Annotated[User, Depends(get_current_user)]
 ApiUserDep = Annotated[User, Depends(get_api_user)]
+NotificationUserDep = Annotated[User, Depends(get_notification_user)]
 
 
 async def is_admin(user: User):

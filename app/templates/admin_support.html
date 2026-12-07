@@ -1,0 +1,55 @@
+{% extends "authenticated-base.html" %}
+
+{% block title %}Support requests · NestLink{% endblock %}
+
+{% block subpage_content %}
+<section class="container py-4">
+  <h1 class="h2">Support requests</h1>
+  {% if support_requests %}
+  <div class="vstack gap-3">
+    {% for item in support_requests %}
+    <article class="card">
+      <div class="card-body">
+        <div class="d-flex justify-content-between gap-3">
+          <strong>{{ item.username }}</strong>
+          <span class="badge text-bg-secondary">{{ item.status }}</span>
+        </div>
+        <p class="my-3" style="white-space: pre-wrap">{{ item.message }}</p>
+        <small class="text-muted">{{ item.created_at }}</small>
+        {% if item.status == "open" %}
+        <form class="resolve-request mt-3" data-id="{{ item.id }}">
+          <button class="btn btn-sm btn-outline-primary" type="submit">Mark resolved</button>
+        </form>
+        {% endif %}
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p>No support requests yet.</p>
+  {% endif %}
+  <p id="support-admin-status" role="status" aria-live="polite"></p>
+</section>
+{% endblock %}
+
+{% block subpage_scripts %}
+<script>
+document.querySelectorAll(".resolve-request").forEach((form) => {
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const status = document.getElementById("support-admin-status");
+    try {
+      const response = await fetch(
+        `/api/notifications/admin/support-requests/${form.dataset.id}/resolve`,
+        { method: "PATCH", credentials: "same-origin" }
+      );
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not resolve request.");
+      window.location.reload();
+    } catch (error) {
+      status.textContent = error.message;
+    }
+  });
+});
+</script>
+{% endblock %}

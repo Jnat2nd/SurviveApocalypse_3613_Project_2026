@@ -107,6 +107,21 @@ class Settings(BaseSettings):
     db_additional_overflow: int = 10
     db_pool_timeout: int = 10
     db_pool_recycle: int = 10
+    vapid_public_key: str = ""
+    vapid_private_key: str = ""
+    vapid_subject: str = "mailto:admin@example.com"
+    onesignal_app_id: str = ""
+    onesignal_rest_api_key: str = ""
+    app_base_url: str = ""
+    # File storage: "local" (dev/tests, no credentials) or "b2" (Backblaze).
+    storage_backend: str = "local"
+    b2_endpoint_url: str = ""
+    b2_key_id: str = ""
+    b2_application_key: str = ""
+    b2_public_bucket: str = ""
+    b2_private_bucket: str = ""
+    # Cloudflare Worker domain in front of the public bucket (no trailing slash).
+    public_media_base_url: str = ""
 
     @field_validator("app_port", mode="before")
     @classmethod

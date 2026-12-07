@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
 from app.dependencies.auth import ApiAdminDep, ApiUserDep
 from app.services import housing_auth as auth
-from app.services import listings
+from app.services import listings, messaging, notifications
+from app.services import listings, messaging
 from app.services.listings import normalize_listing_amenities
-from app.utilities.phone import normalize_phone
 from app.utilities.security import create_access_token
 
 router = APIRouter(tags=["student-accommodation"])
@@ -38,11 +38,6 @@ class ListingBody(BaseModel):
     contact_phone: str
     contact_email: str
     photos: str = ""
-
-    @field_validator("contact_phone")
-    @classmethod
-    def normalize_contact_phone(cls, value: str) -> str:
-        return normalize_phone(value)
 
     @field_validator("amenities")
     @classmethod
@@ -76,6 +71,16 @@ class MessageBody(BaseModel):
     body: str
 
 
+class ConversationStartBody(BaseModel):
+    body: str = Field(min_length=1, max_length=5000)
+    recipient_id: int | None = None
+    listing_id: int | None = None
+
+
+class ConversationMessageBody(BaseModel):
+    body: str = Field(min_length=1, max_length=5000)
+
+
 @router.post("/auth/login")
 def login(body: LoginBody) -> dict[str, Any]:
     user = auth.login(body.email, body.password)
@@ -87,7 +92,6 @@ def login(body: LoginBody) -> dict[str, Any]:
     return {"user": user, "access_token": access_token, "token_type": "bearer"}
 
 
-@router.post("/landlord/listings")
 def submit(body: ListingBody, current_user: ApiUserDep) -> dict[str, Any]:
     result = listings.submit_listing(
         current_user.id,
@@ -106,6 +110,21 @@ def submit(body: ListingBody, current_user: ApiUserDep) -> dict[str, Any]:
     )
     if not result.get("ok"):
         raise HTTPException(status_code=400, detail=result.get("error"))
+    return result
+
+
+@router.post("/landlord/listings")
+def submit_listing_api(
+    body: ListingBody,
+    current_user: ApiUserDep,
+    background_tasks: BackgroundTasks,
+) -> dict[str, Any]:
+    result = submit(body, current_user)
+    if result.get("ok"):
+        background_tasks.add_task(
+            notifications.notify_new_listing,
+            result["listing"]["id"],
+        )
     return result
 
 
@@ -184,6 +203,7 @@ def transition(
     listing_id: int,
     body: TransitionBody,
     current_user: ApiUserDep,
+    background_tasks: BackgroundTasks,
 ) -> dict[str, Any]:
     result = listings.transition(current_user.id, listing_id, body.action)
     if not result.get("ok"):
@@ -194,6 +214,11 @@ def transition(
         elif code == "not_found":
             status_code = 404
         raise HTTPException(status_code=status_code, detail=result.get("error"))
+    if body.action in {"verify", "approve", "reject"}:
+        background_tasks.add_task(
+            notifications.notify_listing_update,
+            listing_id,
+        )
     return result
 
 
@@ -240,4 +265,86 @@ def message(body: MessageBody, current_user: ApiUserDep) -> dict[str, Any]:
     result = listings.send_message(current_user.id, body.listing_id, body.body)
     if not result.get("ok"):
         raise HTTPException(status_code=400, detail=result.get("error"))
+    return result
+
+
+@router.get("/conversations")
+def conversations(current_user: ApiUserDep) -> dict[str, Any]:
+    return {"conversations": messaging.list_conversations(current_user.id)}
+
+
+@router.post("/conversations", status_code=201)
+def start_conversation(
+    body: ConversationStartBody,
+    current_user: ApiUserDep,
+    background_tasks: BackgroundTasks,
+) -> dict[str, Any]:
+    result = messaging.start_conversation(
+        current_user.id,
+        recipient_id=body.recipient_id,
+        listing_id=body.listing_id,
+        body=body.body,
+    )
+    if not result.get("ok"):
+        code = result.get("code")
+        status_code = (
+            403
+            if code == "forbidden"
+            else 404
+            if code == "not_found"
+            else 400
+        )
+        raise HTTPException(status_code=status_code, detail=result.get("error"))
+    background_tasks.add_task(
+        notifications.notify_new_message,
+        result["conversation_id"],
+        current_user.id,
+    )
+    return result
+
+
+@router.get("/conversations/{conversation_id}")
+def conversation(
+    conversation_id: int,
+    current_user: ApiUserDep,
+) -> dict[str, Any]:
+    result = messaging.get_conversation(current_user.id, conversation_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="conversation not found")
+    return {"conversation": result}
+
+
+@router.delete("/conversations/{conversation_id}")
+def delete_conversation(
+    conversation_id: int,
+    current_user: ApiUserDep,
+) -> dict[str, bool]:
+    if not messaging.delete_conversation(current_user.id, conversation_id):
+        raise HTTPException(status_code=404, detail="conversation not found")
+    return {"ok": True}
+
+
+@router.post("/conversations/{conversation_id}/messages", status_code=201)
+def send_conversation_message(
+    conversation_id: int,
+    body: ConversationMessageBody,
+    current_user: ApiUserDep,
+    background_tasks: BackgroundTasks,
+) -> dict[str, Any]:
+    result = messaging.send_message(current_user.id, conversation_id, body.body)
+    if not result.get("ok"):
+        code = result.get("code")
+        status_code = (
+            403
+            if code == "forbidden"
+            else 404
+            if code == "not_found"
+            else 400
+        )
+        raise HTTPException(status_code=status_code, detail=result.get("error"))
+    background_tasks.add_task(
+        notifications.notify_new_message,
+        result["conversation_id"],
+        current_user.id,
+    )
     return result

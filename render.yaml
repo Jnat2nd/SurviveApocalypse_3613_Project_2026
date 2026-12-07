@@ -26,6 +26,28 @@ services:
         generateValue: true
       - key: CONFIG_PASSWORD
         generateValue: true
+      # Backblaze B2 file storage. Render's free disk is wiped on every deploy,
+      # so uploads must live in B2. Leave STORAGE_BACKEND unset to use local disk.
+      - key: STORAGE_BACKEND
+        value: b2
+      - key: B2_ENDPOINT_URL
+        value: https://s3.us-east-005.backblazeb2.com # change to YOUR bucket's endpoint
+      - key: B2_PUBLIC_BUCKET
+        value: nestlink-public-media
+      - key: B2_PRIVATE_BUCKET
+        value: nestlink-private
+      - key: PUBLIC_MEDIA_BASE_URL
+        value: https://nestlink-media.retonz-23.workers.dev # change to your Worker URL
+      - key: B2_KEY_ID
+        sync: false # secret: enter it in the Render dashboard
+      - key: B2_APPLICATION_KEY
+        sync: false # secret: enter it in the Render dashboard
+      - key: ONESIGNAL_APP_ID
+        sync: false
+      - key: ONESIGNAL_REST_API_KEY
+        sync: false
+      - key: APP_BASE_URL
+        sync: false
 
 databases:
   - name: student-accommodation-db
