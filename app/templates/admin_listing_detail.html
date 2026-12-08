@@ -25,7 +25,6 @@
             <dt class="col-sm-4">Address</dt><dd class="col-sm-8">{{ listing.address | e if listing.address else "Not provided" }}</dd>
             <dt class="col-sm-4">Monthly rent</dt><dd class="col-sm-8">{{ listing.price | e }}</dd>
             <dt class="col-sm-4">Security deposit</dt><dd class="col-sm-8">{{ listing.security_deposit | e }}</dd>
-            <dt class="col-sm-4">Utilities included</dt><dd class="col-sm-8">{{ listing.utilities_included | e }}</dd>
             <dt class="col-sm-4">Amenities</dt><dd class="col-sm-8">{{ listing.amenities | e }}</dd>
             <dt class="col-sm-4">Contact phone</dt><dd class="col-sm-8">{{ listing.contact_phone | e }}</dd>
             <dt class="col-sm-4">Contact email</dt><dd class="col-sm-8">{{ listing.contact_email | e }}</dd>
@@ -39,14 +38,12 @@
           <h3 class="h6">Images</h3>
           {% if listing.photos %}
           <div class="row g-2 mb-3">
-            {% for photo in listing.photos.split(',') %}
-            {% if photo %}
+            {% for photo in listing.photos %}
             <div class="col-sm-6">
-              <a href="{{ url_for('static', path='img/' ~ photo | urlencode) }}" target="_blank" rel="noopener">
-                <img class="img-fluid rounded" src="{{ url_for('static', path='img/' ~ photo | urlencode) }}" alt="Submitted listing image {{ loop.index }}">
+              <a href="{{ photo.url | e }}" target="_blank" rel="noopener">
+                <img class="img-fluid rounded" src="{{ photo.url | e }}" alt="Submitted listing image {{ loop.index }}">
               </a>
             </div>
-            {% endif %}
             {% endfor %}
           </div>
           {% else %}<p>None supplied.</p>{% endif %}

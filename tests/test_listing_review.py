@@ -14,7 +14,6 @@ def test_checklist_covers_listing_submission_fields_in_form_order():
         "address",
         "price",
         "security_deposit",
-        "utilities_included",
         "amenities",
         "contact_phone",
         "contact_email",

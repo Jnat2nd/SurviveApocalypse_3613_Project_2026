@@ -8,6 +8,7 @@ from app.dependencies.auth import AdminDep
 from app.dependencies.session import SessionDep
 from app.models.listing import Listing
 from app.repositories.user import UserRepository
+from app.routers.user_home import listing_photo_url
 from app.services import listing_review, notifications
 from app.services import listings as listing_service
 from app.services.lifecycle import normalize_status
@@ -96,6 +97,11 @@ async def admin_listing_detail_view(
     detail["status"] = normalize_status(listing.status)
     detail["ownership_documents"] = [
         name for name in listing.ownership_documents.split(",") if name
+    ]
+    detail["photos"] = [
+        {"name": name, "url": listing_photo_url(request, name)}
+        for name in listing.photos.split(",")
+        if name
     ]
     detail["review_history"] = listing_service.review_history(listing_id)
     for decision in detail["review_history"]:

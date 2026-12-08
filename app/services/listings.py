@@ -306,6 +306,7 @@ def update_listing(
     address: str = "",
     security_deposit: int = 0,
     photos: str = "",
+    ownership_documents: str | None = None,
 ) -> dict[str, Any]:
     ownership = get_landlord_listing(landlord_id, listing_id)
     if not ownership.get("ok"):
@@ -345,6 +346,8 @@ def update_listing(
                 listing.contact_phone != contact_phone,
                 listing.contact_email != contact_email,
                 listing.photos != photos,
+                ownership_documents is not None
+                and listing.ownership_documents != ownership_documents,
             )
         )
         listing.title = title
@@ -358,6 +361,8 @@ def update_listing(
         listing.contact_phone = contact_phone
         listing.contact_email = contact_email
         listing.photos = photos
+        if ownership_documents is not None:
+            listing.ownership_documents = ownership_documents
         if listing_changed:
             action = "landlord_edit"
             if previous_status in {

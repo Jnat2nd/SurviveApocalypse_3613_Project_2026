@@ -38,6 +38,11 @@ def isolated_upload_dir(tmp_path, monkeypatch):
         "get_public_storage",
         lambda: LocalStorage(tmp_path, "/static/img"),
     )
+    monkeypatch.setattr(
+        storage,
+        "get_private_storage",
+        lambda: LocalStorage(tmp_path / "private"),
+    )
     return tmp_path
 
 
@@ -339,6 +344,22 @@ def test_landlord_can_correct_a_listing_requested_for_changes(
 
     client.cookies.clear()
     _sign_in(client, "admin", "admin-dev")
+    document_response = client.get(
+        f"/admin/listings/{listing.id}/ownership-documents/{document_name}"
+    )
+    assert document_response.status_code == 200
+    assert document_response.headers["content-type"] == "application/pdf"
+    assert document_response.content == b"%PDF-1.7\nownership proof"
+    client.cookies.clear()
+    _sign_in(client, "landlord2", "land-dev")
+    assert (
+        client.get(
+            f"/admin/listings/{listing.id}/ownership-documents/{document_name}"
+        ).status_code
+        == 401
+    )
+    client.cookies.clear()
+    _sign_in(client, "admin", "admin-dev")
     decision = client.post(
         f"/admin/listings/{listing.id}/review",
         data=api.review_form_data(
@@ -381,6 +402,7 @@ def test_landlord_can_correct_a_listing_requested_for_changes(
     assert updated.status == "pending_review"
     assert updated.photos == ""
     assert updated.ownership_documents == ""
+    assert not (isolated_upload_dir / "private" / document_name).exists()
 
     login = client.post(
         "/api/auth/login",
@@ -405,9 +427,10 @@ def test_form_submission_reuses_existing_api_handler(monkeypatch, client, isolat
     _sign_in(client)
     captured = {}
 
-    def fake_submit(body, current_user):
+    def fake_submit(body, current_user, *, ownership_documents=""):
         captured["body"] = body
         captured["user"] = current_user
+        captured["ownership_documents"] = ownership_documents
         return {"ok": True, "listing": {}}
 
     monkeypatch.setattr(accommodation, "submit", fake_submit)
@@ -423,6 +446,7 @@ def test_form_submission_reuses_existing_api_handler(monkeypatch, client, isolat
     assert captured["body"].title == "Garden Studio"
     assert captured["body"].amenities == "wifi,laundry,furnished"
     assert GENERATED_KEY_PATTERN.fullmatch(captured["body"].photos)
+    assert captured["ownership_documents"] == ""
     assert captured["user"].role == "landlord"
 
 
@@ -495,7 +519,7 @@ def test_images_larger_than_5mb_are_rejected(client, isolated_upload_dir):
 def test_backend_validation_errors_remove_uploaded_files(monkeypatch, client, isolated_upload_dir):
     _sign_in(client)
 
-    def failing_submit(body, current_user):
+    def failing_submit(body, current_user, *, ownership_documents=""):
         raise HTTPException(status_code=400, detail="price must be positive")
 
     monkeypatch.setattr(accommodation, "submit", failing_submit)

@@ -24,7 +24,6 @@
         <dt class="col-sm-4">Address</dt><dd class="col-sm-8">{{ listing.address | e }}</dd>
         <dt class="col-sm-4">Monthly rent</dt><dd class="col-sm-8">{{ listing.price | e }}</dd>
         <dt class="col-sm-4">Security deposit</dt><dd class="col-sm-8">{{ listing.security_deposit | e }}</dd>
-        <dt class="col-sm-4">Utilities included</dt><dd class="col-sm-8">{{ listing.utilities_included | e }}</dd>
         <dt class="col-sm-4">Amenities</dt><dd class="col-sm-8">{{ listing.amenities | e }}</dd>
         <dt class="col-sm-4">Contact phone</dt><dd class="col-sm-8">{{ listing.contact_phone | e }}</dd>
         <dt class="col-sm-4">Contact email</dt><dd class="col-sm-8">{{ listing.contact_email | e }}</dd>
@@ -35,8 +34,8 @@
       <div class="row g-3 mb-3">
         {% for photo in listing.photos %}
         <div class="col-sm-6 col-lg-4">
-          <a href="{{ url_for('static', path='img/' ~ photo | urlencode) }}" target="_blank" rel="noopener">
-            <img class="img-fluid rounded" src="{{ url_for('static', path='img/' ~ photo | urlencode) }}" alt="Listing photo {{ loop.index }}">
+          <a href="{{ photo.url | e }}" target="_blank" rel="noopener">
+            <img class="img-fluid rounded" src="{{ photo.url | e }}" alt="Listing photo {{ loop.index }}">
           </a>
         </div>
         {% endfor %}

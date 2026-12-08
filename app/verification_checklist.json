@@ -7,7 +7,6 @@
     { "key": "address", "label": "Address" },
     { "key": "price", "label": "Monthly rent" },
     { "key": "security_deposit", "label": "Security deposit" },
-    { "key": "utilities_included", "label": "Utilities included" },
     { "key": "amenities", "label": "Amenities" },
     { "key": "contact_phone", "label": "Contact phone" },
     { "key": "contact_email", "label": "Contact email" },
