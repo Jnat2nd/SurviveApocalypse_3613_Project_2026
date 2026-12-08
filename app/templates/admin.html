@@ -1,13 +1,32 @@
 {% extends "authenticated-base.html" %}
-{% block title %}Admin · NestLink{% endblock %}
-
+{% block title %}Admin ? NestLink{% endblock %}
 {% block subpage_content %}
-<h1>Admin</h1>
-<p>
-  Review pending listings and verify or reject them through the API.
-</p>
-<div class="app-actions">
-  <a href="/docs">Open API docs</a>
-  <a class="secondary" href="/admin/listings">All listings</a>
+<section class="page-header">
+  <div>
+    <p class="page-kicker">Administrator dashboard</p>
+    <h1>Verification queue</h1>
+  </div>
+</section>
+<div class="dashboard-grid" aria-label="Administrator actions">
+  <a class="dashboard-card" href="/admin/listings?status=pending">
+    <h2>Review Listings</h2>
+    <p>Open the submission queue and inspect listings waiting for a decision.</p>
+    <span class="dashboard-card-cta">Review pending &rarr;</span>
+  </a>
+  <a class="dashboard-card" href="/admin/listings?status=pending">
+    <h2>Approve Listings</h2>
+    <p>Approve listings that meet requirements so landlords can make them active.</p>
+    <span class="dashboard-card-cta">Go to queue &rarr;</span>
+  </a>
+  <a class="dashboard-card" href="/admin/listings?status=pending">
+    <h2>Reject Listings</h2>
+    <p>Reject submissions that are incomplete or unsuitable, with a clear status.</p>
+    <span class="dashboard-card-cta">Go to queue &rarr;</span>
+  </a>
+  <a class="dashboard-card" href="/admin/listings">
+    <h2>Verification Queue</h2>
+    <p>View all listings and filter by status or area to track progress.</p>
+    <span class="dashboard-card-cta">View all listings &rarr;</span>
+  </a>
 </div>
 {% endblock %}

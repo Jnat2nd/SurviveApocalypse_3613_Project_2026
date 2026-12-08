@@ -3,11 +3,11 @@
 {% block title %}{{ listing.title | e }} · NestLink{% endblock %}
 {% block subpage_content %}
 <section class="listing-detail-page">
-  <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
+  <div class="page-header">
     <div>
-      <p class="text-uppercase small fw-semibold text-body-secondary mb-1">{{ listing.area_display | e }}</p>
-      <h1 class="mb-1">{{ listing.title | e }}</h1>
-      <p class="listing-price mb-0">{{ listing.price_display | e }}</p>
+      <p class="page-kicker">{{ listing.area_display | e }}</p>
+      <h1>{{ listing.title | e }}</h1>
+      <p class="listing-price mt-2 mb-0">{{ listing.price_display | e }}</p>
       {% if listing.last_verified_at %}
       <p class="small text-body-secondary mt-2 mb-0">
         <span class="badge text-bg-success">Verified</span>
@@ -22,7 +22,7 @@
 
   <div class="row g-4 mt-1">
     <div class="col-lg-8">
-      <section class="card border-0 shadow-sm h-100">
+      <section class="card section-card h-100">
         <div class="card-body p-4">
           <h2 class="h4 mb-3">About this property</h2>
           <p class="mb-4">{{ listing.description | e if listing.description else "No description provided." }}</p>
@@ -40,7 +40,7 @@
       </section>
     </div>
     <div class="col-lg-4">
-      <section class="card border-0 shadow-sm mb-4">
+      <section class="card section-card mb-4">
         <div class="card-body p-4">
           <h2 class="h5 mb-3">Utilities &amp; Amenities</h2>
           <div class="d-flex flex-wrap gap-2">
@@ -53,7 +53,7 @@
           </div>
         </div>
       </section>
-      <section class="card border-0 shadow-sm">
+      <section class="card section-card">
         <div class="card-body p-4">
           <h2 class="h5 mb-3">Contact information</h2>
           <div class="d-flex flex-column gap-2">

@@ -76,9 +76,12 @@ async def _landlord_or_redirect(
         )
 
     if user.role != "landlord":
-        destination = "admin_home_view" if user.role == "admin" else "user_home_view"
+        if user.role == "admin":
+            destination = str(request.url_for("admin_listings_view")) + "?status=pending"
+        else:
+            destination = request.url_for("student_listings_view")
         return None, RedirectResponse(
-            url=request.url_for(destination),
+            url=destination,
             status_code=status.HTTP_303_SEE_OTHER,
         )
 
@@ -100,6 +103,7 @@ def _validate(values: dict[str, Any]) -> tuple[dict[str, str], int, int]:
         "title": "Title is required.",
         "description": "Description is required.",
         "area": "Area or location is required.",
+        "address": "Address is required.",
         "price": "Monthly rent is required.",
         "contact_phone": "Contact phone is required.",
         "contact_email": "Contact email is required.",
@@ -265,6 +269,7 @@ def _render_form(
     submit_error: str | None = None,
     status_code: int = status.HTTP_200_OK,
     listing_id: int | None = None,
+    listing: Listing | None = None,
     existing_photos: list[str] | None = None,
     existing_documents: list[str] | None = None,
     removed_photos: list[str] | None = None,
@@ -274,8 +279,8 @@ def _render_form(
         AMENITY_OPTIONS[index:index + 9]
         for index in range(0, len(AMENITY_OPTIONS), 9)
     ]
-    existing_photos = []
-    existing_documents = []
+    existing_photos = existing_photos or []
+    existing_documents = existing_documents or []
     if listing and listing.photos:
         removed = set(removed_photos or [])
         existing_photos = [
@@ -441,30 +446,6 @@ async def landlord_listing_new_action(
     )
 
 
-@router.post(
-    "/landlord/listings/{listing_id}/edit",
-    response_class=HTMLResponse,
-    name="landlord_listing_edit_action",
-)
-async def landlord_listing_edit_action(
-    request: Request,
-    listing_id: int,
-    db: SessionDep,
-    background_tasks: BackgroundTasks,
-):
-    user, redirect = await _landlord_or_redirect(request, db)
-    if redirect is not None:
-        return redirect
-    assert user is not None
-    return await _process_listing_form(
-        request=request,
-        db=db,
-        user=user,
-        background_tasks=background_tasks,
-        listing_id=listing_id,
-    )
-
-
 async def _process_listing_form(
     request: Request,
     db: SessionDep,
@@ -527,7 +508,6 @@ async def _process_listing_form(
             address=values["address"],
             price=price,
             security_deposit=deposit,
-            utilities_included=values["utilities_included"],
             amenities=",".join(values["amenities"]),
             contact_phone=values["contact_phone"],
             contact_email=values["contact_email"],
@@ -599,6 +579,7 @@ async def _process_listing_form(
     listing_id = result.get("listing", {}).get("id")
     if listing_id is not None:
         background_tasks.add_task(notifications.notify_new_listing, listing_id)
+    flash(request, "Listing submitted successfully. It is now pending review.", "success")
     return RedirectResponse(
         url=request.url_for("landlord_listings_view"),
         status_code=status.HTTP_303_SEE_OTHER,
@@ -686,7 +667,7 @@ async def landlord_listing_edit_view(
     if listing is None:
         raise HTTPException(status_code=404, detail="listing not found")
     if listing.landlord_id != user.id:
-        raise HTTPException(status_code=403, detail="listing does not belong to this landlord")
+        raise HTTPException(status_code=404, detail="listing not found")
     return _render_form(request, user, _listing_values(listing), listing=listing)
 
 

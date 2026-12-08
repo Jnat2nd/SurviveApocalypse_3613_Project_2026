@@ -1,27 +1,32 @@
 {% extends "base.html" %}
 
 {% block content %}
-{% set home_endpoint = 'admin_home_view' if user.role == 'admin' else 'user_home_view' %}
-{% set home_path = '/admin' if user.role == 'admin' else '/app' %}
 {% set brand_endpoint = 'admin_home_view' if user.role == 'admin' else 'index_view' %}
 <div class="app-shell">
   <header class="app-topbar">
     <a class="brand-wordmark" href="{{ url_for(brand_endpoint) }}">NestLink</a>
-    <nav class="app-topnav" aria-label="App">
-      <a class="{{ 'is-active' if request.url.path == home_path }}" href="{{ url_for(home_endpoint) }}">Home</a>
-      <a class="{{ 'is-active' if request.url.path.startswith('/app/listings') }}" href="{{ url_for('student_listings_view') }}">Student listings</a>
-      <a class="{{ 'is-active' if request.url.path.startswith('/app/messages') }}" href="{{ url_for('messages_inbox_view') }}">Messages</a>
-      <a class="{{ 'is-active' if request.url.path == '/app/notifications' }}" href="/app/notifications">Notifications</a>
+    {% if user.role == "admin" %}
+      {% set home_url = url_for('admin_listings_view') ~ '?status=pending' %}
+      {% set home_active = request.url.path == '/admin/listings' %}
+    {% elif user.role == "landlord" %}
+      {% set home_url = url_for('landlord_listings_view') %}
+      {% set home_active = request.url.path == '/landlord/listings' %}
+    {% else %}
+      {% set home_url = url_for('student_listings_view') %}
+      {% set home_active = request.url.path.startswith('/app/listings') %}
+    {% endif %}
+    <nav class="app-topnav" aria-label="Primary">
+      <a class="app-nav-link {{ 'is-active' if home_active }}" href="{{ home_url }}"{% if home_active %} aria-current="page"{% endif %}>Home</a>
+      <a class="app-nav-link {{ 'is-active' if request.url.path.startswith('/app/messages') }}" href="{{ url_for('messages_inbox_view') }}"{% if request.url.path.startswith('/app/messages') %} aria-current="page"{% endif %}>Messages</a>
+      <a class="app-nav-link {{ 'is-active' if request.url.path == '/app/notifications' }}" href="/app/notifications"{% if request.url.path == '/app/notifications' %} aria-current="page"{% endif %}>Notifications</a>
       {% if user.role == "admin" %}
-      <a class="{{ 'is-active' if request.url.path == '/admin/support' }}" href="/admin/support">Support requests</a>
+      <a class="app-nav-link {{ 'is-active' if request.url.path == '/admin/support' }}" href="/admin/support"{% if request.url.path == '/admin/support' %} aria-current="page"{% endif %}>Support requests</a>
       {% endif %}
       {% if user.role == "landlord" %}
-      <a class="{{ 'is-active' if request.url.path == '/landlord/listings' }}" href="/landlord/listings">My listings</a>
-      <a class="{{ 'is-active' if request.url.path == '/landlord/listings/new' }}" href="{{ url_for('landlord_listing_new_view') }}">New listing</a>
+      <a class="app-nav-link {{ 'is-active' if request.url.path == '/landlord/listings/new' }}" href="{{ url_for('landlord_listing_new_view') }}"{% if request.url.path == '/landlord/listings/new' %} aria-current="page"{% endif %}>New listing</a>
       {% endif %}
-      <a href="/docs">API docs</a>
-      <a href="{{ url_for('logout') }}" data-signout>Sign out</a>
-      <span class="app-user">{{ user.username }}</span>
+      <a class="app-nav-link app-nav-link-muted" href="{{ url_for('logout') }}" data-signout>Sign out</a>
+      <span class="app-user" title="Signed in">{{ user.username }}</span>
     </nav>
   </header>
   <main class="app-main {% if request.url.path.startswith('/app/messages') %}app-main-messages{% endif %}">

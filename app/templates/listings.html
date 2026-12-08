@@ -3,12 +3,11 @@
 {% from "_listing_gallery.html" import listing_gallery %}
 {% block subpage_content %}
 <section class="listings-page">
-  <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
+  <div class="page-header">
     <div>
-      <h1 class="mb-1">Student listings</h1>
-      <p class="text-body-secondary mb-0">Available accommodation in St. Augustine and Mount Hope.</p>
+      <p class="page-kicker">Student housing</p>
+      <h1>Browse listings</h1>
     </div>
-    <a class="btn btn-outline-secondary" href="{{ url_for('user_home_view') }}">Back to home</a>
   </div>
 
   <div class="d-flex flex-wrap align-items-center gap-3 mb-4">
@@ -95,7 +94,7 @@
   <div class="alert alert-danger" role="alert">{{ error | e }}</div>
   {% elif listings %}
   <div class="d-flex align-items-center justify-content-between gap-2 mb-3">
-    <p class="text-body-secondary fw-medium mb-0">Showing {{ result_count }} listing{% if result_count != 1 %}s{% endif %}</p>
+    <p class="results-summary" role="status">Showing {{ result_count }} listing{% if result_count != 1 %}s{% endif %}</p>
   </div>
   <div class="row g-4">
     {% for listing in listings %}
@@ -138,7 +137,7 @@
             <div class="d-flex flex-wrap gap-2 mt-3">
               {% if user.role == "student" %}
               <form method="post" action="{{ url_for('start_listing_conversation_action', listing_id=listing.id) }}">
-                <button class="btn btn-primary" type="submit">Message</button>
+                <button class="btn btn-primary" type="submit">Message landlord</button>
               </form>
               {% endif %}
               <a class="btn btn-outline-primary" href="{{ url_for('student_listing_detail_view', listing_id=listing.id) }}">View Details</a>
@@ -167,10 +166,12 @@
   </nav>
   {% endif %}
   {% else %}
-  <div class="card border-0 bg-light-subtle listings-empty-state" role="status">
-    <div class="card-body p-4 p-md-5 text-center">
-      <p class="h5 mb-2">No listings found.</p>
-      <p class="text-body-secondary mb-0">Try adjusting your filters or increasing your maximum price.</p>
+  <div class="empty-state" role="status">
+    <div class="empty-state-icon" aria-hidden="true">0</div>
+    <h2>No listings found</h2>
+    <p>Try a different search, clear filters, or increase your maximum price to see more options.</p>
+    <div class="app-actions">
+      <a class="secondary" href="{{ url_for('student_listings_view') }}">Clear search &amp; filters</a>
     </div>
   </div>
   {% endif %}

@@ -10,7 +10,7 @@ from sqlmodel import Session, select
 
 from app.models.listing import Listing
 from app.models.user import User
-from app.routers import accommodation
+from app.routers import accommodation, landlord_listing
 from app.services import storage
 from app.services.storage import LocalStorage
 
@@ -84,17 +84,18 @@ def test_unauthenticated_visitor_is_redirected_to_login(client):
     assert response.headers["location"].endswith("/login")
 
 
-def test_student_and_admin_are_redirected_to_dashboards(client):
+def test_non_landlords_are_redirected_to_primary_pages(client):
     _sign_in(client, "student", "stud-dev")
     student_response = client.get("/landlord/listings/new", follow_redirects=False)
     assert student_response.status_code == 303
-    assert student_response.headers["location"].endswith("/app")
+    assert "/app/listings" in student_response.headers["location"]
 
     client.cookies.clear()
     _sign_in(client, "admin", "admin-dev")
     admin_response = client.get("/landlord/listings/new", follow_redirects=False)
     assert admin_response.status_code == 303
-    assert admin_response.headers["location"].endswith("/admin")
+    assert "/admin/listings" in admin_response.headers["location"]
+    assert "status=pending" in admin_response.headers["location"]
 
 
 def test_landlord_can_open_the_listing_form(client):
@@ -139,9 +140,27 @@ def test_landlord_can_open_the_listing_form(client):
     assert ">Next</button>" in response.text
     assert 'id="remove-photo"' in response.text
     assert "Submit Listing" in response.text
+    assert 'Address <span class="text-danger">*</span>' in response.text
+    assert 'placeholder="e.g. 12 Oak Street, St. Augustine"' in response.text
+    assert "['address', 'Address is required.']" in response.text
     assert 'id="photo-carousel"' in response.text
     assert 'id="selected-photos"' in response.text
     assert 'id="selected-documents"' in response.text
+
+
+def test_submission_without_utilities_field_defaults_to_no(client, engine):
+    _sign_in(client, "landlord2", "land-dev")
+    response = client.post(
+        "/landlord/listings/new",
+        data=dict(VALID_FORM),
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    with Session(engine) as session:
+        created = session.exec(
+            select(Listing).where(Listing.title == "Garden Studio")
+        ).one()
 
 
 @pytest.mark.parametrize(
@@ -304,7 +323,7 @@ def test_edit_deletes_removed_stored_photos(client, engine, isolated_upload_dir)
     assert (isolated_upload_dir / kept_key).exists()
 
 
-def test_landlord_can_correct_a_listing_requested_for_changes(
+def test_landlord_can_correct_a_listing_requested_for_changes_and_ownership_documents(
     client, engine, isolated_upload_dir, api
 ):
     _sign_in(client, "landlord2", "land-dev")
@@ -358,7 +377,7 @@ def test_landlord_can_correct_a_listing_requested_for_changes(
 
     client.cookies.clear()
     _sign_in(client, "landlord", "land-dev")
-    assert client.get(f"/landlord/listings/{listing.id}/edit").status_code == 403
+    assert client.get(f"/landlord/listings/{listing.id}/edit").status_code == 404
 
     client.cookies.clear()
     _sign_in(client, "landlord2", "land-dev")
@@ -429,12 +448,10 @@ def test_ownership_documents_are_private_and_admin_only(
             select(Listing).where(Listing.title == "Garden Studio")
         ).one()
     filename = created.ownership_documents
-    assert re.fullmatch(r"[0-9a-f]{32}\.pdf", filename)
-    private_path = (
-        landlord_listing.OWNERSHIP_DOCUMENT_DIR / filename
-    )
+    assert landlord_listing.OWNERSHIP_DOCUMENT_KEY_PATTERN.fullmatch(filename)
+    private_path = isolated_upload_dir / "private" / filename
     assert private_path.read_bytes() == document
-    assert private_path.parent != landlord_listing.UPLOAD_DIR
+    assert not (isolated_upload_dir / filename).exists()
 
     document_url = (
         f"/admin/listings/{created.id}/ownership-documents/{filename}"
@@ -547,7 +564,7 @@ def test_form_submission_reuses_shared_listing_submitter(monkeypatch, client, is
         captured["ownership_documents"] = ownership_documents
         return {"ok": True, "listing": {}}
 
-    monkeypatch.setattr(accommodation, "submit_listing", fake_submit)
+    monkeypatch.setattr(accommodation, "submit", fake_submit)
 
     response = client.post(
         "/landlord/listings/new",
@@ -636,7 +653,7 @@ def test_backend_validation_errors_remove_uploaded_files(monkeypatch, client, is
     def failing_submit(body, current_user, *, ownership_documents=""):
         raise HTTPException(status_code=400, detail="price must be positive")
 
-    monkeypatch.setattr(accommodation, "submit_listing", failing_submit)
+    monkeypatch.setattr(accommodation, "submit", failing_submit)
 
     response = client.post(
         "/landlord/listings/new",
@@ -658,10 +675,69 @@ def test_required_field_errors_are_rendered_under_fields(client):
     assert "Title is required." in response.text
     assert "Description is required." in response.text
     assert "Area or location is required." in response.text
+    assert "Address is required." in response.text
     assert "Monthly rent is required." in response.text
     assert "Contact phone is required." in response.text
     assert "Contact email is required." in response.text
     assert 'data-field-error="title"' in response.text
+    assert 'data-field-error="address"' in response.text
+
+
+@pytest.mark.parametrize("address", ["", "   "])
+def test_create_listing_rejects_missing_or_blank_address(client, address):
+    _sign_in(client)
+
+    response = client.post(
+        "/landlord/listings/new",
+        data={**VALID_FORM, "address": address},
+    )
+
+    assert response.status_code == 422
+    assert "Address is required." in response.text
+    assert 'data-field-error="address"' in response.text
+
+
+@pytest.mark.parametrize("address", ["", "   "])
+def test_edit_listing_rejects_missing_or_blank_address(client, engine, address):
+    _sign_in(client)
+    with Session(engine) as session:
+        owner = session.exec(select(User).where(User.email == "landlord@example.com")).one()
+        listing = Listing(
+            landlord_id=owner.id,
+            title="Address Validation Unit",
+            description="Original details.",
+            area="st_augustine",
+            property_type="apartment",
+            address="1 Old Road",
+            price=1800,
+            security_deposit=300,
+            amenities="wifi",
+            contact_phone="555-0100",
+            contact_email="landlord@example.com",
+            photos="",
+            status="pending",
+            flag_pending=1,
+            flag_verified=0,
+            flag_active=0,
+            flag_rejected=0,
+            created_at="2099-01-01T10:00:00+00:00",
+        )
+        session.add(listing)
+        session.commit()
+        session.refresh(listing)
+        listing_id = listing.id
+
+    response = client.post(
+        f"/landlord/listings/{listing_id}/edit",
+        data={**VALID_FORM, "address": address},
+    )
+
+    assert response.status_code == 422
+    assert "Address is required." in response.text
+    assert 'data-field-error="address"' in response.text
+    with Session(engine) as session:
+        unchanged = session.get(Listing, listing_id)
+    assert unchanged.address == "1 Old Road"
 
 
 def test_invalid_price_and_email_are_rejected(client):

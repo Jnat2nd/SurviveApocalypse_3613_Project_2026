@@ -59,6 +59,7 @@ AMENITY_LABELS = {
     "river-view": "River View",
     "security": "Security",
     "security_cameras": "Security Cameras",
+    "stove": "Stove",
     "shared-kitchen": "Shared Kitchen",
     "shared_bathroom": "Shared Bathroom",
     "shared_bedroom": "Shared Bedroom",
@@ -67,6 +68,8 @@ AMENITY_LABELS = {
     "water_included": "Water Included",
     "electricity_included": "Electricity Included",
     "utilities_included": "Utilities Included",
+    "water": "Water",
+    "electricity": "Electricity",
 }
 AMENITY_OPTIONS = list(AMENITY_LABELS.keys())
 ALLOWED_AMENITIES = set(AMENITY_OPTIONS)

@@ -2,14 +2,13 @@
 {% block title %}Landlord Listings · NestLink{% endblock %}
 {% block subpage_content %}
 <section class="listings-page">
-  <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
+  <div class="page-header">
     <div>
+      <p class="page-kicker">Landlord workspace</p>
       <h1>Landlord listings</h1>
-      <p class="text-body-secondary mb-0">Your submitted accommodation listings and their current status.</p>
     </div>
     <div class="d-flex flex-wrap gap-2">
-      <a class="btn btn-primary" href="{{ url_for('landlord_listing_new_view') }}">New listing</a>
-      <a class="btn btn-outline-secondary" href="{{ url_for('user_home_view') }}">Back to home</a>
+      <a class="btn btn-primary" href="{{ url_for('landlord_listing_new_view') }}">Submit new listing</a>
     </div>
   </div>
 
@@ -49,20 +48,30 @@
   </section>
 
   {% if listings %}
+  <div class="d-flex align-items-center justify-content-between gap-2 mb-3">
+    <p class="results-summary" role="status">{{ listings|length }} listing{% if listings|length != 1 %}s{% endif %}</p>
+  </div>
   <div class="row g-3">
     {% for listing in listings %}
     <div class="col-md-6">
-      <article class="card h-100">
-        <div class="card-body">
-          <h2 class="h5 card-title"><a href="{{ url_for('landlord_listing_detail_view', listing_id=listing.id) }}">{{ listing.title | e }}</a></h2>
-          {% if listing.description %}<p class="card-text mb-2">{{ listing.description | e }}</p>{% endif %}
-          <p class="card-text mb-2"><strong>Area:</strong> {{ listing.area | e }}</p>
-          {% if listing.property_type %}<p class="card-text mb-2"><strong>Type:</strong> {{ listing.property_type | e }}</p>{% endif %}
-          {% if listing.address %}<p class="card-text mb-2"><strong>Address:</strong> {{ listing.address | e }}</p>{% endif %}
-          <p class="card-text mb-2"><strong>Price:</strong> {{ listing.price | e }}</p>
-          {% if listing.security_deposit %}<p class="card-text mb-2"><strong>Security deposit:</strong> {{ listing.security_deposit | e }}</p>{% endif %}
-          <p class="card-text mb-2"><strong>Amenities:</strong> {{ listing.amenities | e }}</p>
-          <p class="card-text mb-0"><strong>Status:</strong> {{ listing.status | replace('_', ' ') | title | e }}</p>
+      <article class="card h-100 listing-manage-card">
+        <div class="card-body d-flex flex-column">
+          <div class="listing-manage-head">
+            <div>
+              <p class="page-kicker mb-1">Listing</p>
+              <h2>{{ listing.title | e }}</h2>
+            </div>
+            <span class="status-badge status-{{ listing.status | e }}">{{ listing.status | replace('_', ' ') | e }}</span>
+          </div>
+          {% if listing.description %}<p class="text-body-secondary mb-3">{{ listing.description | e }}</p>{% endif %}
+          <div class="meta-list">
+            <div class="meta-row"><span class="meta-label">Area</span><span class="meta-value">{{ listing.area | replace('_', ' ') | title | e }}</span></div>
+            {% if listing.property_type %}<div class="meta-row"><span class="meta-label">Type</span><span class="meta-value">{{ listing.property_type | replace('_', ' ') | title | e }}</span></div>{% endif %}
+            {% if listing.address %}<div class="meta-row"><span class="meta-label">Address</span><span class="meta-value">{{ listing.address | e }}</span></div>{% endif %}
+            <div class="meta-row"><span class="meta-label">Price</span><span class="meta-value">TT$ {{ listing.price | e }} / month</span></div>
+            {% if listing.security_deposit %}<div class="meta-row"><span class="meta-label">Deposit</span><span class="meta-value">TT$ {{ listing.security_deposit | e }}</span></div>{% endif %}
+            <div class="meta-row"><span class="meta-label">Amenities</span><span class="meta-value">{{ listing.amenities | replace(',', ', ') | e if listing.amenities else 'None listed' }}</span></div>
+          </div>
           {% if listing.review_history %}
           <div class="border-top pt-3 mt-3">
             <h3 class="h6">Admin review history</h3>
@@ -73,11 +82,9 @@
             </ul>
           </div>
           {% endif %}
-          <div class="d-flex flex-wrap gap-2 mt-3">
-            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('landlord_listing_detail_view', listing_id=listing.id) }}">View details</a>
-            <a class="btn btn-sm btn-primary" href="{{ url_for('landlord_listing_edit_view', listing_id=listing.id) }}">{% if listing.status == 'changes_requested' %}Update and resubmit{% else %}Edit listing{% endif %}</a>
-          </div>
-          <div class="d-flex flex-wrap gap-2 mt-3">
+          <div class="listing-actions mt-auto">
+            <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('landlord_listing_detail_view', listing_id=listing.id) }}">View details</a>
+            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('landlord_listing_edit_view', listing_id=listing.id) }}">{% if listing.status == 'changes_requested' %}Update and resubmit{% else %}Edit listing{% endif %}</a>
             <form method="post" action="{{ url_for('landlord_listing_delete_action', listing_id=listing.id) }}" onsubmit="return confirm('Delete this listing?');">
               <button class="btn btn-sm btn-outline-danger" type="submit">Delete</button>
             </form>
@@ -89,8 +96,15 @@
             {% elif listing.status == 'active' %}
             <form method="post" action="{{ url_for('landlord_listing_status_action', listing_id=listing.id) }}">
               <input type="hidden" name="action" value="deactivate">
-              <button class="btn btn-sm btn-outline-danger" type="submit">Mark inactive</button>
+              <button class="btn btn-sm btn-outline-secondary" type="submit">Mark inactive</button>
             </form>
+            {% elif listing.status == 'rejected' %}
+            <form method="post" action="{{ url_for('landlord_listing_status_action', listing_id=listing.id) }}">
+              <input type="hidden" name="action" value="resubmit">
+              <button class="btn btn-sm btn-outline-secondary" type="submit">Resubmit for review</button>
+            </form>
+            {% elif listing.status in ['pending', 'pending_review'] %}
+            <span class="text-body-secondary small">Awaiting admin review.</span>
             {% endif %}
           </div>
         </div>
@@ -99,7 +113,14 @@
     {% endfor %}
   </div>
   {% else %}
-  <div class="alert alert-light" role="status">You have not submitted any listings yet.</div>
+  <div class="empty-state" role="status">
+    <div class="empty-state-icon" aria-hidden="true">+</div>
+    <h2>No listings yet</h2>
+    <p>You haven't submitted any accommodation listings. Create your first listing to start the review process.</p>
+    <div class="app-actions">
+      <a href="{{ url_for('landlord_listing_new_view') }}">Submit new listing</a>
+    </div>
+  </div>
   {% endif %}
   {% endif %}
 </section>

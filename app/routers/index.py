@@ -17,12 +17,15 @@ async def index_view(
     if user_logged_in:
         user = await get_current_user(request, db)
         if await is_admin(user):
-            return RedirectResponse(
-                url=request.url_for("admin_home_view"),
-                status_code=status.HTTP_303_SEE_OTHER,
-            )
+            app_home = str(request.url_for("admin_listings_view")) + "?status=pending"
+        elif user.role == "landlord":
+            app_home = request.url_for("landlord_listings_view")
         else:
-            app_home = request.url_for("user_home_view")
+            app_home = request.url_for("student_listings_view")
+        return RedirectResponse(
+            url=app_home,
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
 
     return templates.TemplateResponse(
         request=request,

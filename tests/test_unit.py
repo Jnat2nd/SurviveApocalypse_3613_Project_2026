@@ -104,6 +104,12 @@ class FakeUserRepository:
     def get_by_username(self, username):
         return self.user if username == "alice" else None
 
+    def get_by_email(self, email):
+        return self.user if email == "alice@example.com" else None
+
+    def get_by_login(self, identifier):
+        return self.get_by_username(identifier) or self.get_by_email(identifier)
+
     def get_all_users(self):
         return [self.user] if self.user else []
 
@@ -128,6 +134,25 @@ class TestAuthService:
         token = AuthService(FakeUserRepository(user)).authenticate_user("alice", "secret")
 
         assert token == {"sub": "7", "role": "regular_user"}
+
+    def test_authenticate_user_accepts_registered_email(self, monkeypatch):
+        user = SimpleNamespace(
+            id=7,
+            username="alice",
+            email="alice@example.com",
+            password=encrypt_password("secret"),
+            role="student",
+        )
+        monkeypatch.setattr(
+            "app.services.auth_service.create_access_token",
+            lambda data: {"sub": data["sub"], "role": data["role"]},
+        )
+
+        token = AuthService(FakeUserRepository(user)).authenticate_user(
+            "alice@example.com", "secret"
+        )
+
+        assert token == {"sub": "7", "role": "student"}
 
     def test_authenticate_user_returns_none_for_invalid_credentials(self):
         user = SimpleNamespace(
@@ -155,6 +180,15 @@ class TestAuthService:
         assert data.password != "secret"
         assert verify_password("secret", data.password)
         assert created.id == 99
+
+    @pytest.mark.parametrize("role", ["student", "landlord"])
+    def test_register_user_assigns_requested_role(self, role):
+        repository = FakeUserRepository()
+        AuthService(repository).register_user(
+            "alice", "alice@example.com", "secret", role=role
+        )
+
+        assert repository.created[0].role == role
 
     def test_user_service_delegates_to_repository(self):
         user = SimpleNamespace(id=1, username="alice")
@@ -644,6 +678,9 @@ class TestSubmitListingService:
             "shared_bedroom",
             "storage",
             "study_area",
+            "stove",
+            "water",
+            "electricity",
             "water_included",
             "utilities_included",
             "wifi",
