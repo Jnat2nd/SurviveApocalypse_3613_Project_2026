@@ -1,11 +1,14 @@
 {% extends "base.html" %}
 
 {% block content %}
+{% set home_endpoint = 'admin_home_view' if user.role == 'admin' else 'user_home_view' %}
+{% set home_path = '/admin' if user.role == 'admin' else '/app' %}
+{% set brand_endpoint = 'admin_home_view' if user.role == 'admin' else 'index_view' %}
 <div class="app-shell">
   <header class="app-topbar">
-    <a class="brand-wordmark" href="{{ url_for('index_view') }}">NestLink</a>
+    <a class="brand-wordmark" href="{{ url_for(brand_endpoint) }}">NestLink</a>
     <nav class="app-topnav" aria-label="App">
-      <a class="{{ 'is-active' if request.url.path == '/app' }}" href="{{ url_for('user_home_view') }}">Home</a>
+      <a class="{{ 'is-active' if request.url.path == home_path }}" href="{{ url_for(home_endpoint) }}">Home</a>
       <a class="{{ 'is-active' if request.url.path.startswith('/app/listings') }}" href="{{ url_for('student_listings_view') }}">Student listings</a>
       <a class="{{ 'is-active' if request.url.path.startswith('/app/messages') }}" href="{{ url_for('messages_inbox_view') }}">Messages</a>
       <a class="{{ 'is-active' if request.url.path == '/app/notifications' }}" href="/app/notifications">Notifications</a>

@@ -529,10 +529,16 @@ class TestErrorRecoveryWorkflows:
             follow_redirects=False,
         )
         assert success.status_code == 303
+        assert success.headers["location"].endswith("/admin")
         assert "access_token" in success.cookies
+
+        root = client.get("/", follow_redirects=False)
+        assert root.status_code == 303
+        assert root.headers["location"].endswith("/admin")
 
         admin_page = client.get("/admin", follow_redirects=False)
         assert admin_page.status_code == 200
+        assert 'href="http://testserver/admin">Home</a>' in admin_page.text
 
         logout = client.get("/logout", follow_redirects=False)
         assert logout.status_code == 303
