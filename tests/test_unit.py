@@ -37,7 +37,7 @@ from app.services.lifecycle import (
     state_for,
     visible_to_students,
 )
-from app.services.listing_review import CHECKLIST_KEYS
+from app.services.listing_review import CHECKLIST_FIELDS
 from app.services.user_service import UserService
 from app.utilities.flash import flash, get_flashed_messages
 from app.utilities.pagination import Pagination
@@ -166,13 +166,8 @@ class TestAuthService:
 FLAG_KEYS = ("flag_pending", "flag_verified", "flag_active", "flag_rejected")
 
 
-def _checklist_for_decision(action):
-    checklist = {key: "PASS" for key in CHECKLIST_KEYS}
-    if action == "request_changes":
-        checklist["price_terms"] = "FAIL"
-    elif action == "reject":
-        checklist["owner_verified"] = "FAIL"
-    return checklist
+def _all_checklist_fields():
+    return [field["key"] for field in CHECKLIST_FIELDS]
 
 
 def _row(status, **overrides):
@@ -987,7 +982,7 @@ class TestTransitionAuthorization:
             listing.id,
             action,
             reason="Required moderation note." if action == "reject" else "",
-            checklist=_checklist_for_decision(action),
+            reviewed_fields=_all_checklist_fields(),
         )
 
         assert result["ok"] is True

@@ -126,40 +126,29 @@ class ApiActions:
         headers,
         *,
         reason="",
-        checklist=None,
-        hard_fail_items=None,
-        checklist_notes=None,
+        reviewed_fields=None,
     ):
-        if action in listing_review.ACTION_OUTCOMES and checklist is None:
-            checklist = {key: "PASS" for key in listing_review.CHECKLIST_KEYS}
-            if action == "request_changes":
-                checklist["price_terms"] = "FAIL"
-            elif action == "reject":
-                checklist["owner_verified"] = "FAIL"
+        if action in listing_review.ACTION_OUTCOMES and reviewed_fields is None:
+            reviewed_fields = [
+                field["key"] for field in listing_review.CHECKLIST_FIELDS
+            ]
         return self.client.post(
             f"/api/listings/{listing_id}/transition",
             json={
                 "action": action,
                 "reason": reason,
-                "checklist": checklist,
-                "hard_fail_items": hard_fail_items or [],
-                "checklist_notes": checklist_notes or {},
+                "reviewed_fields": reviewed_fields or [],
             },
             headers=headers,
         )
 
     def review_form_data(self, decision, *, reason=""):
-        statuses = {key: "PASS" for key in listing_review.CHECKLIST_KEYS}
-        if decision == "request_changes":
-            statuses["price_terms"] = "FAIL"
-        elif decision == "reject":
-            statuses["owner_verified"] = "FAIL"
         return {
             "decision": decision,
             "reason": reason,
             **{
-                f"checklist_status_{key}": value
-                for key, value in statuses.items()
+                f"reviewed_field_{field['key']}": field["key"]
+                for field in listing_review.CHECKLIST_FIELDS
             },
         }
 

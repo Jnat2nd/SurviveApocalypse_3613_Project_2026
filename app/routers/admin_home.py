@@ -72,8 +72,6 @@ async def admin_listings_view(
             },
             "status_options": listing_service.STATUS_OPTIONS,
             "allowed_areas": listing_service.AREA_OPTIONS,
-            "checklist_sections": listing_review.CHECKLIST_SECTIONS,
-            "checklist_items_by_key": listing_review.CHECKLIST_ITEMS_BY_KEY,
         },
     )
 
@@ -103,8 +101,8 @@ async def admin_listing_detail_view(
     detail["review_history"] = listing_service.review_history(listing_id)
     for decision in detail["review_history"]:
         checklist_record = json.loads(decision.get("checklist_json") or "{}")
-        decision["checklist"] = checklist_record.get("statuses", {})
-        decision["checklist_notes"] = checklist_record.get("notes", {})
+        decision["reviewed_fields"] = checklist_record.get("reviewed_fields")
+        decision["legacy_checklist"] = checklist_record.get("statuses")
         reviewer = user_repo.get_by_id(decision["admin_id"])
         decision["admin_name"] = (
             reviewer.display_name or reviewer.username if reviewer else "Unknown"
@@ -117,8 +115,7 @@ async def admin_listing_detail_view(
             "user": user,
             "listing": detail,
             "landlord": landlord,
-            "checklist_sections": listing_review.CHECKLIST_SECTIONS,
-            "checklist_items_by_key": listing_review.CHECKLIST_ITEMS_BY_KEY,
+            "checklist_fields": listing_review.CHECKLIST_FIELDS,
         },
     )
 
@@ -138,9 +135,7 @@ async def admin_review_listing_action(
         listing_id,
         decision,
         reason=reason,
-        checklist=_read_checklist(form),
-        hard_fail_items=_read_conditional_hard_fails(form),
-        checklist_notes=_read_checklist_notes(form),
+        reviewed_fields=_read_reviewed_fields(form),
     )
     if result.get("ok"):
         background_tasks.add_task(
@@ -157,26 +152,9 @@ async def admin_review_listing_action(
     )
 
 
-def _read_checklist(form: FormData) -> dict[str, str] | None:
-    statuses = {}
-    for section in listing_review.CHECKLIST_SECTIONS:
-        for item in section["items"]:
-            selected = form.getlist(f"checklist_status_{item['key']}")
-            if len(selected) != 1:
-                return None
-            statuses[item["key"]] = str(selected[0])
-    return statuses
-
-
-def _read_conditional_hard_fails(form: FormData) -> list[str]:
-    return [str(value) for value in form.getlist("checklist_hard_fail")]
-
-
-def _read_checklist_notes(form: FormData) -> dict[str, str]:
-    notes = {}
-    for section in listing_review.CHECKLIST_SECTIONS:
-        for item in section["items"]:
-            value = str(form.get(f"checklist_note_{item['key']}", "")).strip()
-            if value:
-                notes[item["key"]] = value
-    return notes
+def _read_reviewed_fields(form: FormData) -> list[str]:
+    reviewed_fields = []
+    for field in listing_review.CHECKLIST_FIELDS:
+        field_name = f"reviewed_field_{field['key']}"
+        reviewed_fields.extend([field["key"]] * len(form.getlist(field_name)))
+    return reviewed_fields

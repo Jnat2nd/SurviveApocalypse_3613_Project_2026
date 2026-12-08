@@ -70,9 +70,7 @@ class TransitionBody(BaseModel):
         description="verify | approve | request_changes | reject | activate | deactivate | resubmit"
     )
     reason: str = ""
-    checklist: dict[str, str] | None = None
-    hard_fail_items: list[str] = Field(default_factory=list)
-    checklist_notes: dict[str, str] = Field(default_factory=dict)
+    reviewed_fields: list[str] = Field(default_factory=list)
 
 
 class MessageBody(BaseModel):
@@ -229,9 +227,7 @@ def transition(
         listing_id,
         body.action,
         reason=body.reason,
-        checklist=body.checklist,
-        hard_fail_items=body.hard_fail_items,
-        checklist_notes=body.checklist_notes,
+        reviewed_fields=body.reviewed_fields,
     )
     if not result.get("ok"):
         code = result.get("code")
@@ -241,9 +237,8 @@ def transition(
         elif code == "not_found":
             status_code = 404
         elif code == "reason_required" or code in {
-            "checklist_required",
+            "checklist_incomplete",
             "invalid_checklist",
-            "checklist_outcome_mismatch",
         }:
             status_code = 422
         raise HTTPException(status_code=status_code, detail=result.get("error"))
