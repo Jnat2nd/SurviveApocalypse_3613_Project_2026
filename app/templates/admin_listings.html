@@ -10,6 +10,15 @@
     <a class="btn btn-outline-secondary" href="{{ url_for('admin_home_view') }}">Back to admin</a>
   </div>
 
+  <form method="get" class="mb-3">
+    <label class="form-label" for="listing-status">Queue</label>
+    <select class="form-select" id="listing-status" name="status" onchange="this.form.submit()">
+      {% for value, label in [('pending_review', 'Pending review'), ('changes_requested', 'Changes requested'), ('approved', 'Approved'), ('rejected', 'Rejected'), ('', 'All statuses')] %}
+      <option value="{{ value }}" {% if status == value %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </form>
+
   <section class="card border-0 shadow-sm mb-4 listings-filter-panel">
     <div class="card-body p-4">
       <div class="mb-3">

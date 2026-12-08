@@ -6,6 +6,8 @@ from typing import Any
 
 from fastapi import BackgroundTasks, HTTPException, Request, status
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from PIL import Image, UnidentifiedImageError
+from pydantic import EmailStr, TypeAdapter, ValidationError
 from starlette.datastructures import FormData, UploadFile
 
 from app.dependencies.auth import AdminDep, get_current_user
@@ -55,6 +57,7 @@ DEFAULT_VALUES = {
     "contact_phone": "",
     "contact_email": "",
     "photos": "",
+    "amenities": [],
 }
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -192,8 +195,6 @@ def _discard_images(keys: list[str]) -> None:
             store.delete(key)
         except Exception:  # cleanup must never break the request
             logger.warning("Could not delete stored image %s", key, exc_info=True)
-
-
 async def _read_ownership_documents(
     uploads: list[UploadFile],
 ) -> tuple[list[bytes], dict[str, str]]:
@@ -213,7 +214,9 @@ async def _read_ownership_documents(
         content = await upload.read(MAX_DOCUMENT_BYTES + 1)
         await upload.close()
         if len(content) > MAX_DOCUMENT_BYTES:
-            errors["ownership_documents"] = f"{upload.filename} is larger than 5MB."
+            errors["ownership_documents"] = (
+                f"{upload.filename} is larger than 5MB."
+            )
         elif not content.startswith(b"%PDF-"):
             errors["ownership_documents"] = (
                 f"{upload.filename} is not a valid PDF document."
@@ -261,7 +264,9 @@ def _render_form(
     errors: dict[str, str] | None = None,
     submit_error: str | None = None,
     status_code: int = status.HTTP_200_OK,
-    listing: Listing | None = None,
+    listing_id: int | None = None,
+    existing_photos: list[str] | None = None,
+    existing_documents: list[str] | None = None,
     removed_photos: list[str] | None = None,
     removed_ownership_documents: list[str] | None = None,
 ) -> HTMLResponse:
@@ -300,6 +305,7 @@ def _render_form(
             "property_types": PROPERTY_TYPES,
             "areas": AREAS,
             "listing": listing,
+            "listing_id": listing_id,
             "existing_photos": existing_photos,
             "removed_photos": removed_photos or [],
             "existing_documents": existing_documents,
@@ -426,10 +432,66 @@ async def landlord_listing_new_action(
     user, redirect = await _landlord_or_redirect(request, db)
     if redirect is not None:
         return redirect
+    assert user is not None
+    return await _process_listing_form(
+        request=request,
+        db=db,
+        user=user,
+        background_tasks=background_tasks,
+    )
+
+
+@router.post(
+    "/landlord/listings/{listing_id}/edit",
+    response_class=HTMLResponse,
+    name="landlord_listing_edit_action",
+)
+async def landlord_listing_edit_action(
+    request: Request,
+    listing_id: int,
+    db: SessionDep,
+    background_tasks: BackgroundTasks,
+):
+    user, redirect = await _landlord_or_redirect(request, db)
+    if redirect is not None:
+        return redirect
+    assert user is not None
+    return await _process_listing_form(
+        request=request,
+        db=db,
+        user=user,
+        background_tasks=background_tasks,
+        listing_id=listing_id,
+    )
+
+
+async def _process_listing_form(
+    request: Request,
+    db: SessionDep,
+    user: User,
+    background_tasks: BackgroundTasks,
+    *,
+    listing_id: int | None = None,
+):
+    existing_listing = None
+    existing_photos: list[str] = []
+    existing_documents: list[str] = []
+    if listing_id is not None:
+        existing_listing = db.get(Listing, listing_id)
+        if existing_listing is None or existing_listing.landlord_id != user.id:
+            raise HTTPException(status_code=404, detail="listing not found")
+        existing_photos = [
+            name for name in existing_listing.photos.split(",") if name
+        ]
+        existing_documents = [
+            name for name in existing_listing.ownership_documents.split(",") if name
+        ]
 
     form = await request.form()
     values = _read_form(form)
     errors, price, deposit = _validate(values)
+    remove_photos = form.getlist("remove_photos")
+    remove_ownership_documents = form.getlist("remove_ownership_documents")
 
     uploads = [item for item in form.getlist("photos") if isinstance(item, UploadFile)]
     prepared_images, upload_errors = await _read_images(uploads)
@@ -450,6 +512,40 @@ async def landlord_listing_new_action(
             values,
             errors=errors,
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            listing_id=listing_id,
+            existing_photos=existing_photos,
+            existing_documents=existing_documents,
+            removed_photos=remove_photos,
+        )
+
+    try:
+        body = accommodation.ListingBody(
+            title=values["title"],
+            description=values["description"],
+            area=values["area"],
+            property_type=values["property_type"],
+            address=values["address"],
+            price=price,
+            security_deposit=deposit,
+            utilities_included=values["utilities_included"],
+            amenities=",".join(values["amenities"]),
+            contact_phone=values["contact_phone"],
+            contact_email=values["contact_email"],
+            photos="",
+        )
+    except ValidationError as exc:
+        for error in exc.errors():
+            field = str(error["loc"][-1])
+            errors[field] = str(error["msg"])
+        return _render_form(
+            request,
+            user,
+            values,
+            errors=errors,
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            listing_id=listing_id,
+            existing_photos=existing_photos,
+            existing_documents=existing_documents,
         )
 
     saved_images: list[str] = []
@@ -490,6 +586,10 @@ async def landlord_listing_new_action(
             values,
             submit_error=detail,
             status_code=exc.status_code,
+            listing_id=listing_id,
+            existing_photos=existing_photos,
+            existing_documents=existing_documents,
+            removed_photos=remove_photos,
         )
     except Exception:
         _discard_images(saved_images)
@@ -499,10 +599,39 @@ async def landlord_listing_new_action(
     listing_id = result.get("listing", {}).get("id")
     if listing_id is not None:
         background_tasks.add_task(notifications.notify_new_listing, listing_id)
-    flash(request, "Listing submitted successfully. It is now pending review.", "success")
     return RedirectResponse(
         url=request.url_for("landlord_listings_view"),
         status_code=status.HTTP_303_SEE_OTHER,
+    )
+
+
+@router.get(
+    "/admin/listings/{listing_id}/ownership-documents/{filename}",
+    name="admin_ownership_document_view",
+)
+async def admin_ownership_document_view(
+    listing_id: int,
+    filename: str,
+    user: AdminDep,
+    db: SessionDep,
+):
+    listing = db.get(Listing, listing_id)
+    if listing is None or filename not in listing.ownership_documents.split(","):
+        raise HTTPException(status_code=404, detail="document not found")
+    if Path(filename).name != filename or not filename.endswith(".pdf"):
+        raise HTTPException(status_code=404, detail="document not found")
+    path = OWNERSHIP_DOCUMENT_DIR / filename
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="document not found")
+    return FileResponse(
+        path,
+        media_type="application/pdf",
+        filename=filename,
+        content_disposition_type="attachment",
+        headers={
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 
@@ -692,8 +821,6 @@ async def landlord_listing_edit_action(
         url=request.url_for("landlord_listings_view"),
         status_code=status.HTTP_303_SEE_OTHER,
     )
-
-
 @router.post(
     "/landlord/listings/{listing_id}/delete",
     response_class=HTMLResponse,
@@ -738,9 +865,9 @@ async def landlord_listing_status_action(
     if not result.get("ok"):
         flash(request, result.get("error", "Unable to update listing status."), "danger")
     else:
-        if action in {"verify", "approve", "reject"}:
+        if action == "resubmit":
             background_tasks.add_task(
-                notifications.notify_listing_update,
+                notifications.notify_new_listing,
                 listing_id,
             )
         elif action == "resubmit":

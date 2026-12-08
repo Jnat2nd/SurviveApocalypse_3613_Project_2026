@@ -80,8 +80,6 @@ def _remove_obsolete_listing_columns() -> None:
     if "utilities_included" in existing:
         with engine.begin() as connection:
             connection.execute(text("ALTER TABLE listing DROP COLUMN utilities_included"))
-
-
 def _add_missing_review_decision_columns() -> None:
     from app.models.review_decision import ReviewDecision
 

@@ -11,6 +11,8 @@ from app.services import listings as listing_service
 from app.services import storage
 from . import router, templates
 
+from app.utilities.pagination import Pagination
+
 LISTING_IMAGE_DIR = Path("app/static/img")
 LISTING_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
 LISTINGS_PAGE_SIZE = 10

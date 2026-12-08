@@ -37,14 +37,15 @@ async def admin_listings_view(
     request: Request,
     user: AdminDep,
     db: SessionDep,
-    status: str | None = None,
+    status: str = "pending_review",
     area: str | None = None,
 ):
+    selected_status = status
     user_repo = UserRepository(db)
     landlord_cache = {}
     rows = []
 
-    for item in listing_service.list_all(status=status, area=area):
+    for item in listing_service.list_all(status=selected_status or None, area=area):
         landlord_id = item.get("landlord_id")
         if landlord_id not in landlord_cache:
             landlord_cache[landlord_id] = user_repo.get_by_id(landlord_id)
@@ -65,7 +66,7 @@ async def admin_listings_view(
         context={
             "user": user,
             "listings": rows,
-            "status": status,
+            "status": selected_status,
             "filters": {
                 "status": status or "",
                 "area": area or "",

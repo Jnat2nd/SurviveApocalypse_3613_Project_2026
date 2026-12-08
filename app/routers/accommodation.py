@@ -123,6 +123,10 @@ def submit(
     return result
 
 
+def submit(body: ListingBody, current_user: ApiUserDep) -> dict[str, Any]:
+    return submit_listing(body, current_user)
+
+
 @router.post("/landlord/listings")
 def submit_listing_api(
     body: ListingBody,
