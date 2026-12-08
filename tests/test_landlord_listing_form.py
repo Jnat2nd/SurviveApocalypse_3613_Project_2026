@@ -38,6 +38,11 @@ def isolated_upload_dir(tmp_path, monkeypatch):
         "get_public_storage",
         lambda: LocalStorage(tmp_path, "/static/img"),
     )
+    monkeypatch.setattr(
+        storage,
+        "get_private_storage",
+        lambda: LocalStorage(tmp_path / "private"),
+    )
     return tmp_path
 
 
@@ -104,11 +109,13 @@ def test_landlord_can_open_the_listing_form(client):
     assert "3. Amenities" in response.text
     assert "4. Contact Information" in response.text
     assert "5. Images" in response.text
+    assert "6. Proof of ownership" in response.text
     assert 'name="amenities" value="wifi"' in response.text
     assert 'name="amenities" value="security_cameras"' in response.text
     assert 'name="amenities" value="water"' in response.text
-    assert 'name="amenities" value="stove"' in response.text
+    assert 'name="amenities" value="security_cameras"' in response.text
     assert 'name="amenities" value="electricity"' in response.text
+    assert 'name="amenities" value="stove"' in response.text
     assert 'name="amenities" value="shared_bathroom"' in response.text
     assert 'name="amenities" value="shared_bedroom"' in response.text
     assert 'name="utilities_included"' not in response.text
@@ -132,14 +139,20 @@ def test_landlord_can_open_the_listing_form(client):
     assert ">Next</button>" in response.text
     assert 'id="remove-photo"' in response.text
     assert "Submit Listing" in response.text
+    assert 'id="photo-carousel"' in response.text
+    assert 'id="selected-photos"' in response.text
+    assert 'id="selected-documents"' in response.text
 
 
-def test_submission_without_utilities_field_defaults_to_no(client, engine):
+@pytest.mark.parametrize(
+    "amenity", ["security_cameras", "water", "electricity"]
+)
+def test_form_accepts_each_displayed_amenity(client, engine, amenity):
     _sign_in(client, "landlord2", "land-dev")
-    form = dict(VALID_FORM)
+
     response = client.post(
         "/landlord/listings/new",
-        data=form,
+        data={**VALID_FORM, "amenities": [amenity]},
         follow_redirects=False,
     )
 
@@ -148,6 +161,7 @@ def test_submission_without_utilities_field_defaults_to_no(client, engine):
         created = session.exec(
             select(Listing).where(Listing.title == "Garden Studio")
         ).one()
+    assert created.amenities == amenity
 
 
 def test_uploaded_images_are_saved_and_recorded_on_listing(client, engine, isolated_upload_dir):
@@ -178,7 +192,7 @@ def test_uploaded_images_are_saved_and_recorded_on_listing(client, engine, isola
     assert created.amenities == "wifi,laundry,furnished"
     assert created.contact_phone == "+5550199"
     assert created.contact_email == "landlord2@example.com"
-    assert created.status == "pending"
+    assert created.status == "pending_review"
 
     saved_names = created.photos.split(",")
     assert len(saved_names) == 2
@@ -214,8 +228,8 @@ def test_edit_can_remove_existing_photo_and_append_new_upload(
             contact_phone="555-0100",
             contact_email="landlord@example.com",
             photos="keep.jpg,remove.jpg",
-            status="pending",
-            flag_pending=1,
+            status="changes_requested",
+            flag_pending=0,
             flag_verified=0,
             flag_active=0,
             flag_rejected=0,
@@ -290,16 +304,250 @@ def test_edit_deletes_removed_stored_photos(client, engine, isolated_upload_dir)
     assert (isolated_upload_dir / kept_key).exists()
 
 
-def test_form_submission_reuses_existing_api_handler(monkeypatch, client, isolated_upload_dir):
+def test_landlord_can_correct_a_listing_requested_for_changes(
+    client, engine, isolated_upload_dir, api
+):
+    _sign_in(client, "landlord2", "land-dev")
+    submitted = client.post(
+        "/landlord/listings/new",
+        data=VALID_FORM,
+        files=[
+            _upload("front.jpg", _image_bytes("JPEG"), "image/jpeg"),
+            (
+                "ownership_documents",
+                ("deed.pdf", b"%PDF-1.7\nownership proof", "application/pdf"),
+            ),
+        ],
+        follow_redirects=False,
+    )
+    assert submitted.status_code == 303
+    with Session(engine) as session:
+        listing = session.exec(
+            select(Listing).where(Listing.title == "Garden Studio")
+        ).one()
+    photo_name = listing.photos
+    document_name = listing.ownership_documents
+
+    client.cookies.clear()
+    _sign_in(client, "admin", "admin-dev")
+    document_response = client.get(
+        f"/admin/listings/{listing.id}/ownership-documents/{document_name}"
+    )
+    assert document_response.status_code == 200
+    assert document_response.headers["content-type"] == "application/pdf"
+    assert document_response.content == b"%PDF-1.7\nownership proof"
+    client.cookies.clear()
+    _sign_in(client, "landlord2", "land-dev")
+    assert (
+        client.get(
+            f"/admin/listings/{listing.id}/ownership-documents/{document_name}"
+        ).status_code
+        == 401
+    )
+    client.cookies.clear()
+    _sign_in(client, "admin", "admin-dev")
+    decision = client.post(
+        f"/admin/listings/{listing.id}/review",
+        data=api.review_form_data(
+            "request_changes",
+            reason="Please correct the property address.",
+        ),
+        follow_redirects=False,
+    )
+    assert decision.status_code == 303
+
+    client.cookies.clear()
+    _sign_in(client, "landlord", "land-dev")
+    assert client.get(f"/landlord/listings/{listing.id}/edit").status_code == 403
+
+    client.cookies.clear()
+    _sign_in(client, "landlord2", "land-dev")
+    listings_page = client.get("/landlord/listings")
+    assert "Update and resubmit" in listings_page.text
+    assert "Please correct the property address." in listings_page.text
+    edit_page = client.get(f"/landlord/listings/{listing.id}/edit")
+    assert edit_page.status_code == 200
+    assert "12 Oak Street" in edit_page.text
+    assert photo_name in edit_page.text
+    assert document_name in edit_page.text
+
+    revised = client.post(
+        f"/landlord/listings/{listing.id}/edit",
+        data={
+            **VALID_FORM,
+            "address": "44 Maple Avenue",
+            "remove_photos": photo_name,
+            "remove_ownership_documents": document_name,
+        },
+        follow_redirects=False,
+    )
+    assert revised.status_code == 303
+    with Session(engine) as session:
+        updated = session.get(Listing, listing.id)
+    assert updated.address == "44 Maple Avenue"
+    assert updated.status == "pending_review"
+    assert updated.photos == ""
+    assert updated.ownership_documents == ""
+    assert not (isolated_upload_dir / "private" / document_name).exists()
+
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "landlord2@example.com", "password": "land-dev"},
+    )
+    history_response = client.get(
+        f"/api/listings/{listing.id}/status-history",
+        headers={"Authorization": f"Bearer {login.json()['access_token']}"},
+    )
+    assert history_response.status_code == 200
+    assert [
+        (entry["action"], entry["from_status"], entry["to_status"])
+        for entry in history_response.json()["history"]
+    ] == [
+        ("submit", None, "pending_review"),
+        ("request_changes", "pending_review", "changes_requested"),
+        ("resubmit", "changes_requested", "pending_review"),
+    ]
+
+
+def test_ownership_documents_are_private_and_admin_only(
+    client, engine, isolated_upload_dir
+):
+    _sign_in(client, "landlord2", "land-dev")
+    document = b"%PDF-1.7\nownership proof"
+    response = client.post(
+        "/landlord/listings/new",
+        data=VALID_FORM,
+        files=[
+            ("ownership_documents", ("deed.pdf", document, "application/pdf"))
+        ],
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    with Session(engine) as session:
+        created = session.exec(
+            select(Listing).where(Listing.title == "Garden Studio")
+        ).one()
+    filename = created.ownership_documents
+    assert re.fullmatch(r"[0-9a-f]{32}\.pdf", filename)
+    private_path = (
+        landlord_listing.OWNERSHIP_DOCUMENT_DIR / filename
+    )
+    assert private_path.read_bytes() == document
+    assert private_path.parent != landlord_listing.UPLOAD_DIR
+
+    document_url = (
+        f"/admin/listings/{created.id}/ownership-documents/{filename}"
+    )
+    assert client.get(document_url).status_code == 401
+
+    client.cookies.clear()
+    _sign_in(client, "admin", "admin-dev")
+    downloaded = client.get(document_url)
+    assert downloaded.status_code == 200
+    assert downloaded.content == document
+    assert downloaded.headers["cache-control"] == "no-store"
+
+
+def test_landlord_can_correct_a_listing_requested_for_changes(
+    client, engine, isolated_upload_dir, api
+):
+    _sign_in(client, "landlord2", "land-dev")
+    submitted = client.post(
+        "/landlord/listings/new",
+        data=VALID_FORM,
+        files=[
+            _upload("front.jpg", _image_bytes("JPEG"), "image/jpeg"),
+            (
+                "ownership_documents",
+                ("deed.pdf", b"%PDF-1.7\nownership proof", "application/pdf"),
+            ),
+        ],
+        follow_redirects=False,
+    )
+    assert submitted.status_code == 303
+    with Session(engine) as session:
+        listing = session.exec(
+            select(Listing).where(Listing.title == "Garden Studio")
+        ).one()
+    photo_name = listing.photos
+    document_name = listing.ownership_documents
+
+    client.cookies.clear()
+    _sign_in(client, "admin", "admin-dev")
+    decision = client.post(
+        f"/admin/listings/{listing.id}/review",
+        data=api.review_form_data(
+            "request_changes",
+            reason="Please correct the property address.",
+        ),
+        follow_redirects=False,
+    )
+    assert decision.status_code == 303
+
+    client.cookies.clear()
+    _sign_in(client, "landlord", "land-dev")
+    assert client.get(f"/landlord/listings/{listing.id}/edit").status_code == 404
+
+    client.cookies.clear()
+    _sign_in(client, "landlord2", "land-dev")
+    listings_page = client.get("/landlord/listings")
+    assert "Update and resubmit" in listings_page.text
+    assert "Please correct the property address." in listings_page.text
+    edit_page = client.get(f"/landlord/listings/{listing.id}/edit")
+    assert edit_page.status_code == 200
+    assert "12 Oak Street" in edit_page.text
+    assert photo_name in edit_page.text
+    assert document_name in edit_page.text
+
+    revised = client.post(
+        f"/landlord/listings/{listing.id}/edit",
+        data={
+            **VALID_FORM,
+            "address": "44 Maple Avenue",
+            "remove_photos": photo_name,
+            "remove_ownership_documents": document_name,
+        },
+        follow_redirects=False,
+    )
+    assert revised.status_code == 303
+    with Session(engine) as session:
+        updated = session.get(Listing, listing.id)
+    assert updated.address == "44 Maple Avenue"
+    assert updated.status == "pending_review"
+    assert updated.photos == ""
+    assert updated.ownership_documents == ""
+
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "landlord2@example.com", "password": "land-dev"},
+    )
+    history_response = client.get(
+        f"/api/listings/{listing.id}/status-history",
+        headers={"Authorization": f"Bearer {login.json()['access_token']}"},
+    )
+    assert history_response.status_code == 200
+    assert [
+        (entry["action"], entry["from_status"], entry["to_status"])
+        for entry in history_response.json()["history"]
+    ] == [
+        ("submit", None, "pending_review"),
+        ("request_changes", "pending_review", "changes_requested"),
+        ("resubmit", "changes_requested", "pending_review"),
+    ]
+
+
+def test_form_submission_reuses_shared_listing_submitter(monkeypatch, client, isolated_upload_dir):
     _sign_in(client)
     captured = {}
 
-    def fake_submit(body, current_user):
+    def fake_submit(body, current_user, *, ownership_documents=""):
         captured["body"] = body
         captured["user"] = current_user
+        captured["ownership_documents"] = ownership_documents
         return {"ok": True, "listing": {}}
 
-    monkeypatch.setattr(accommodation, "submit", fake_submit)
+    monkeypatch.setattr(accommodation, "submit_listing", fake_submit)
 
     response = client.post(
         "/landlord/listings/new",
@@ -312,6 +560,7 @@ def test_form_submission_reuses_existing_api_handler(monkeypatch, client, isolat
     assert captured["body"].title == "Garden Studio"
     assert captured["body"].amenities == "wifi,laundry,furnished"
     assert GENERATED_KEY_PATTERN.fullmatch(captured["body"].photos)
+    assert captured["ownership_documents"] == ""
     assert captured["user"].role == "landlord"
 
 
@@ -384,10 +633,10 @@ def test_images_larger_than_5mb_are_rejected(client, isolated_upload_dir):
 def test_backend_validation_errors_remove_uploaded_files(monkeypatch, client, isolated_upload_dir):
     _sign_in(client)
 
-    def failing_submit(body, current_user):
+    def failing_submit(body, current_user, *, ownership_documents=""):
         raise HTTPException(status_code=400, detail="price must be positive")
 
-    monkeypatch.setattr(accommodation, "submit", failing_submit)
+    monkeypatch.setattr(accommodation, "submit_listing", failing_submit)
 
     response = client.post(
         "/landlord/listings/new",

@@ -11,10 +11,22 @@ from app.services import listings as listing_service
 from app.services import storage
 from . import router, templates
 
+from app.utilities.pagination import Pagination
+
 LISTING_IMAGE_DIR = Path("app/static/img")
 LISTING_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
 LISTINGS_PAGE_SIZE = 10
 _KEY_PATTERN = re.compile(r"^(?:[A-Za-z0-9_\-]+/)+[A-Za-z0-9_\-]+\.[A-Za-z0-9]+$")
+AREA_OPTIONS = [
+    {"value": "st_augustine", "label": "St. Augustine"},
+    {"value": "mount_hope", "label": "Mount Hope"},
+]
+AREA_LABELS = {option["value"]: option["label"] for option in AREA_OPTIONS}
+AMENITY_OPTIONS = [
+    {"value": value, "label": label}
+    for value, label in listing_service.AMENITY_LABELS.items()
+]
+AMENITY_LABELS = dict(listing_service.AMENITY_LABELS)
 
 
 def listing_photo_url(request: Request, name: str) -> str:
@@ -93,14 +105,6 @@ async def student_listings_view(
     sort: str | None = None,
     q: str | None = None,
 ):
-    if user.role != "student":
-        return templates.TemplateResponse(
-            request=request,
-            name="listings.html",
-            context={"user": user, "listings": [], "error": "students only", "filters": {}, "allowed_areas": [], "sort_options": [], "amenity_options": [], "result_count": 0},
-            status_code=status.HTTP_403_FORBIDDEN,
-        )
-
     try:
         max_price_value = int(max_price) if max_price not in (None, "") else None
         min_price_value = int(min_price) if min_price not in (None, "") else None
@@ -211,9 +215,6 @@ async def student_listing_detail_view(
     request: Request,
     user: AuthDep,
 ):
-    if user.role != "student":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="students only")
-
     result = listing_service.browse_for_students(user.id)
     if not result.get("ok"):
         raise HTTPException(
@@ -227,7 +228,6 @@ async def student_listing_detail_view(
     )
     if listing is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="listing not found")
-
     return templates.TemplateResponse(
         request=request,
         name="student_listing_detail.html",

@@ -1,0 +1,16 @@
+{
+  "fields": [
+    { "key": "title", "label": "Listing title" },
+    { "key": "description", "label": "Description" },
+    { "key": "area", "label": "Area / location" },
+    { "key": "property_type", "label": "Property type" },
+    { "key": "address", "label": "Address" },
+    { "key": "price", "label": "Monthly rent" },
+    { "key": "security_deposit", "label": "Security deposit" },
+    { "key": "amenities", "label": "Amenities" },
+    { "key": "contact_phone", "label": "Contact phone" },
+    { "key": "contact_email", "label": "Contact email" },
+    { "key": "photos", "label": "Images" },
+    { "key": "ownership_documents", "label": "Proof of ownership" }
+  ]
+}

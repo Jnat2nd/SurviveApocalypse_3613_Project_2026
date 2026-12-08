@@ -210,6 +210,7 @@ __marimo__/
 
 database.db
 app/uploads/messages/
+app/private_uploads/
 docs/report.pdf
 docs/transcripts/
 docs/transcripts.zip

@@ -1,0 +1,152 @@
+{% extends "authenticated-base.html" %}
+{% block title %}Review {{ listing.title | e }} · NestLink{% endblock %}
+{% block subpage_content %}
+<section class="listing-detail-page">
+  <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
+    <div>
+      <h1>{{ listing.title | e }}</h1>
+      <p class="text-body-secondary mb-0">Administrator listing review</p>
+    </div>
+    <a class="btn btn-outline-secondary" href="{{ url_for('admin_listings_view') }}">Back to review queue</a>
+  </div>
+
+  <div class="row g-4 align-items-start">
+    <div class="col-lg-7">
+      <article class="card h-100">
+        <div class="card-body">
+          <h2 class="h4">Preview of submission</h2>
+          <p class="text-body-secondary">Compare these submitted details and files with the claims you verify.</p>
+          <dl class="row">
+            <dt class="col-sm-4">Status</dt><dd class="col-sm-8">{{ listing.status | replace('_', ' ') | title | e }}</dd>
+            <dt class="col-sm-4">Listing title</dt><dd class="col-sm-8">{{ listing.title | e }}</dd>
+            <dt class="col-sm-4">Description</dt><dd class="col-sm-8">{{ listing.description | e if listing.description else "Not provided" }}</dd>
+            <dt class="col-sm-4">Area / location</dt><dd class="col-sm-8">{{ listing.area | e }}</dd>
+            <dt class="col-sm-4">Property type</dt><dd class="col-sm-8">{{ listing.property_type | e }}</dd>
+            <dt class="col-sm-4">Address</dt><dd class="col-sm-8">{{ listing.address | e if listing.address else "Not provided" }}</dd>
+            <dt class="col-sm-4">Monthly rent</dt><dd class="col-sm-8">{{ listing.price | e }}</dd>
+            <dt class="col-sm-4">Security deposit</dt><dd class="col-sm-8">{{ listing.security_deposit | e }}</dd>
+            <dt class="col-sm-4">Amenities</dt><dd class="col-sm-8">{{ listing.amenities | e }}</dd>
+            <dt class="col-sm-4">Contact phone</dt><dd class="col-sm-8">{{ listing.contact_phone | e }}</dd>
+            <dt class="col-sm-4">Contact email</dt><dd class="col-sm-8">{{ listing.contact_email | e }}</dd>
+            <dt class="col-sm-4">Landlord</dt>
+            <dd class="col-sm-8">{% if landlord %}{{ (landlord.display_name or landlord.username) | e }}{% if landlord.username %} ({{ landlord.username | e }}){% endif %}{% else %}Unknown{% endif %}</dd>
+            {% if listing.last_verified_at %}
+            <dt class="col-sm-4">Last verified</dt><dd class="col-sm-8">{{ listing.last_verified_at | e }}</dd>
+            {% endif %}
+          </dl>
+
+          <h3 class="h6">Images</h3>
+          {% if listing.photos %}
+          <div class="row g-2 mb-3">
+            {% for photo in listing.photos %}
+            <div class="col-sm-6">
+              <a href="{{ photo.url | e }}" target="_blank" rel="noopener">
+                <img class="img-fluid rounded" src="{{ photo.url | e }}" alt="Submitted listing image {{ loop.index }}">
+              </a>
+            </div>
+            {% endfor %}
+          </div>
+          {% else %}<p>None supplied.</p>{% endif %}
+
+          <h3 class="h6">Proof of ownership</h3>
+          {% if listing.ownership_documents %}
+          <ul>
+            {% for filename in listing.ownership_documents %}
+            <li><a href="{{ url_for('admin_ownership_document_view', listing_id=listing.id, filename=filename) }}">Open document {{ loop.index }}</a></li>
+            {% endfor %}
+          </ul>
+          {% else %}<p class="text-danger">None supplied.</p>{% endif %}
+        </div>
+      </article>
+    </div>
+
+    <div class="col-lg-5">
+      {% if listing.status in ['pending_review', 'approved'] %}
+      <form method="post" action="{{ url_for('admin_review_listing_action', listing_id=listing.id) }}" class="card">
+        <div class="card-body">
+          <h2 class="h4">List of submission fields</h2>
+          <p class="text-body-secondary">Check each field after you have reviewed it.</p>
+          <div class="mb-3">
+            {% for field in checklist_fields %}
+            <div class="form-check border-bottom py-2" data-checklist-field="{{ field.key | e }}">
+              <input class="form-check-input" id="reviewed-{{ listing.id }}-{{ field.key }}" type="checkbox" name="reviewed_field_{{ field.key }}" value="{{ field.key | e }}">
+              <label class="form-check-label" for="reviewed-{{ listing.id }}-{{ field.key }}">{{ field.label | e }}</label>
+            </div>
+            {% endfor %}
+          </div>
+          <div class="alert alert-danger d-none" role="alert" data-checklist-error>Check every submission field before approving this listing.</div>
+          <label class="form-label" for="reason-{{ listing.id }}">
+            {% if listing.status == 'approved' %}Reason for requesting changes{% else %}Decision reason{% endif %}
+          </label>
+          <textarea class="form-control mb-3" id="reason-{{ listing.id }}" name="reason" rows="3" {% if listing.status == 'approved' %}required{% endif %}></textarea>
+          <div class="d-flex flex-wrap gap-2">
+            {% if listing.status == 'pending_review' %}
+            <button class="btn btn-success" name="decision" value="approve" type="submit">Approve and publish</button>
+            <button class="btn btn-warning" name="decision" value="request_changes" type="submit" onclick="this.form.elements.reason.required = true">Request changes</button>
+            <button class="btn btn-danger" name="decision" value="reject" type="submit" onclick="this.form.elements.reason.required = true">Reject</button>
+            {% else %}
+            <button class="btn btn-warning" name="decision" value="request_changes" type="submit">Request changes</button>
+            {% endif %}
+          </div>
+        </div>
+      </form>
+      {% else %}
+      <div class="alert alert-secondary" role="status">No review decision is available for this listing status.</div>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if listing.review_history %}
+  <section class="card mt-4">
+    <div class="card-body">
+      <h2 class="h4">Review history</h2>
+      <ol class="mb-0">
+        {% for entry in listing.review_history %}
+        <li class="mb-3">
+          {{ entry.timestamp.strftime('%Y-%m-%d %H:%M UTC') }} — {{ entry.decision | replace('_', ' ') | title | e }} by {{ entry.admin_name | e }}{% if entry.reason %}: {{ entry.reason | e }}{% endif %}
+          {% if entry.reviewed_fields is not none %}
+          <details class="mt-1">
+            <summary>{{ entry.reviewed_fields | length }} of {{ checklist_fields | length }} submission fields checked</summary>
+            <ul>
+              {% for field in checklist_fields %}
+              <li>{{ field.label | e }}: {% if field.key in entry.reviewed_fields %}Checked{% else %}Not checked{% endif %}</li>
+              {% endfor %}
+            </ul>
+          </details>
+          {% elif entry.legacy_checklist %}
+          <details class="mt-1">
+            <summary>Previous verification checklist</summary>
+            <ul>
+              {% for key, result in entry.legacy_checklist.items() %}
+              <li>{{ key | replace('_', ' ') | title | e }}: {{ result | e }}</li>
+              {% endfor %}
+            </ul>
+          </details>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ol>
+    </div>
+  </section>
+  {% endif %}
+</section>
+{% endblock %}
+{% block subpage_scripts %}
+<script>
+document.querySelectorAll('form[action*="/admin/listings/"][action$="/review"]').forEach(function (form) {
+  form.addEventListener('submit', function (event) {
+    const action = event.submitter ? event.submitter.value : '';
+    if (!['approve', 'verify'].includes(action)) {
+      return;
+    }
+    const incomplete = Array.from(form.querySelectorAll('[data-checklist-field]')).some(function (field) {
+      return !field.querySelector('input[type="checkbox"]').checked;
+    });
+    if (incomplete) {
+      event.preventDefault();
+      form.querySelector('[data-checklist-error]').classList.remove('d-none');
+    }
+  });
+});
+</script>
+{% endblock %}

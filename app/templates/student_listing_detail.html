@@ -8,6 +8,12 @@
       <p class="text-uppercase small fw-semibold text-body-secondary mb-1">{{ listing.area_display | e }}</p>
       <h1 class="mb-1">{{ listing.title | e }}</h1>
       <p class="listing-price mb-0">{{ listing.price_display | e }}</p>
+      {% if listing.last_verified_at %}
+      <p class="small text-body-secondary mt-2 mb-0">
+        <span class="badge text-bg-success">Verified</span>
+        Last verified {{ listing.last_verified_at[:10] }} (UTC)
+      </p>
+      {% endif %}
     </div>
     <a class="btn btn-outline-secondary" href="{{ url_for('student_listings_view') }}">Back to listings</a>
   </div>
@@ -58,9 +64,11 @@
               <span class="text-body-secondary">Phone:</span> {{ listing.contact_phone | e }}
             </a>
           </div>
+          {% if user.role == "student" %}
           <form class="mt-4" method="post" action="{{ url_for('start_listing_conversation_action', listing_id=listing.id) }}">
             <button class="btn btn-primary" type="submit">Message</button>
           </form>
+          {% endif %}
         </div>
       </section>
     </div>

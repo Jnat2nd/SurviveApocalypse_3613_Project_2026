@@ -222,8 +222,9 @@ def test_listings_page_renders_filter_form():
     assert 'value="security_cameras"' in response.text
     assert "Security Cameras" in response.text
     assert 'value="water"' in response.text
-    assert 'value="stove"' in response.text
+    assert 'value="security_cameras"' in response.text
     assert 'value="electricity"' in response.text
+    assert 'value="stove"' in response.text
     assert 'value="shared_bathroom"' in response.text
     assert 'value="shared_bedroom"' in response.text
 
@@ -332,13 +333,34 @@ def test_listings_page_rejects_negative_max_price():
     assert response.status_code == 422
 
 
-def test_non_student_receives_forbidden_page():
-    client = _signed_in_client("landlord", "land-dev")
-
+@pytest.mark.parametrize(
+    ("username", "password"),
+    [("landlord", "land-dev"), ("admin", "admin-dev")],
+)
+def test_admin_and_landlord_can_view_student_listings(username, password):
+    client = _signed_in_client(username, password)
     response = client.get("/app/listings")
 
-    assert response.status_code == 403
-    assert "students only" in response.text
+    assert response.status_code == 200
+    assert "Showing " in response.text
+    assert "View Details" in response.text
+    assert ">Message</button>" not in response.text
+
+
+@pytest.mark.parametrize(
+    ("username", "password"),
+    [("landlord", "land-dev"), ("admin", "admin-dev")],
+)
+def test_admin_and_landlord_can_view_listing_details_without_message_action(
+    username, password
+):
+    client = _signed_in_client(username, password)
+
+    response = client.get("/app/listings/1")
+
+    assert response.status_code == 200
+    assert "Verified Active Flat" in response.text
+    assert ">Message</button>" not in response.text
 
 
 def test_landlord_listings_page_shows_existing_listings():

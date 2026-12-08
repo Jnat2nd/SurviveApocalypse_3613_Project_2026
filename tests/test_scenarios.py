@@ -180,7 +180,7 @@ class TestLandlordWorkflows:
         verified = api.transition(listing["id"], "verify", api.headers_for("admin"))
         assert verified.status_code == 200
         assert verified.json()["listing"]["status"] == "approved"
-        assert "Scenario Happy Path" not in [
+        assert "Scenario Happy Path" in [
             item["title"] for item in api.browse("student")
         ]
 
@@ -219,7 +219,12 @@ class TestLandlordWorkflows:
     def test_rejected_listing_can_be_resubmitted_and_republished(self, api):
         listing = api.submit("Scenario Reject Resubmit", area="st_augustine", price=1500)
 
-        rejected = api.transition(listing["id"], "reject", api.headers_for("admin"))
+        rejected = api.transition(
+            listing["id"],
+            "reject",
+            api.headers_for("admin"),
+            reason="Ownership could not be verified.",
+        )
         assert rejected.status_code == 200
         assert api.status(listing["id"]) == "rejected"
         assert api.admin_listing("Scenario Reject Resubmit", status="rejected")["id"] == listing["id"]
@@ -238,7 +243,7 @@ class TestLandlordWorkflows:
             listing["id"], "resubmit", api.headers_for("landlord")
         )
         assert resubmitted.status_code == 200
-        assert api.status(listing["id"]) == "pending"
+        assert api.status(listing["id"]) == "pending_review"
 
         assert api.transition(listing["id"], "verify", api.headers_for("admin")).status_code == 200
         assert api.transition(listing["id"], "activate", api.headers_for("landlord")).status_code == 200
@@ -330,24 +335,37 @@ class TestAdminReviewWorkflows:
         assert owner_attempt.status_code == 403
         assert student_attempt.status_code == 403
         assert owner_attempt.json()["detail"] == "admin only"
-        assert api.status(listing["id"]) == "pending"
+        assert api.status(listing["id"]) == "pending_review"
 
         assert api.transition(listing["id"], "verify", api.headers_for("admin")).status_code == 200
         assert api.status(listing["id"]) == "approved"
 
-    def test_admin_can_reject_an_approved_listing(self, api, approved_listing):
-        response = api.transition(
-            approved_listing["id"], "reject", api.headers_for("admin")
+    def test_approved_listing_requires_changes_request_before_resubmission(
+        self, api, approved_listing
+    ):
+        rejected = api.transition(
+            approved_listing["id"],
+            "reject",
+            api.headers_for("admin"),
+            reason="Pricing details need correction.",
         )
+        assert rejected.status_code == 400
+        assert api.status(approved_listing["id"]) == "approved"
 
-        assert response.status_code == 200
-        assert api.status(approved_listing["id"]) == "rejected"
+        requested = api.transition(
+            approved_listing["id"],
+            "request_changes",
+            api.headers_for("admin"),
+            reason="Pricing details need correction.",
+        )
+        assert requested.status_code == 200
+        assert api.status(approved_listing["id"]) == "changes_requested"
 
         resubmitted = api.transition(
             approved_listing["id"], "resubmit", api.headers_for("landlord")
         )
         assert resubmitted.status_code == 200
-        assert api.status(approved_listing["id"]) == "pending"
+        assert api.status(approved_listing["id"]) == "pending_review"
 
     def test_admin_can_activate_a_listing_owned_by_someone_else(self, api, approved_listing):
         response = api.transition(
@@ -397,22 +415,27 @@ class TestOwnershipWorkflows:
         assert owner_attempt.status_code == 200
         assert api.status(approved_listing["id"]) == "inactive"
 
-    def test_other_landlord_cannot_resubmit_a_rejected_listing(self, api):
+    def test_other_landlord_cannot_resubmit_a_listing_with_requested_changes(self, api):
         listing = api.submit("Scenario Resubmit Gate")
         assert api.transition(listing["id"], "verify", api.headers_for("admin")).status_code == 200
-        assert api.transition(listing["id"], "reject", api.headers_for("admin")).status_code == 200
+        assert api.transition(
+            listing["id"],
+            "request_changes",
+            api.headers_for("admin"),
+            reason="Ownership documents are missing.",
+        ).status_code == 200
 
         other_attempt = api.transition(
             listing["id"], "resubmit", api.headers_for("landlord2")
         )
         assert other_attempt.status_code == 403
-        assert api.status(listing["id"]) == "rejected"
+        assert api.status(listing["id"]) == "changes_requested"
 
         owner_attempt = api.transition(
             listing["id"], "resubmit", api.headers_for("landlord")
         )
         assert owner_attempt.status_code == 200
-        assert api.status(listing["id"]) == "pending"
+        assert api.status(listing["id"]) == "pending_review"
 
 
 class TestStudentWorkflows:
@@ -474,13 +497,13 @@ class TestStudentWorkflows:
         assert response.status_code == 400
         assert response.json()["detail"] == "body required"
 
-    def test_landlord_cannot_use_student_features(self, api):
-        response = api.client.get(
-            "/api/student/listings", headers=api.headers_for("landlord")
-        )
-
-        assert response.status_code == 403
-        assert response.json()["detail"] == "students only"
+    def test_landlord_can_browse_student_listings_but_not_message(self, api):
+        for role in ("landlord", "admin"):
+            response = api.client.get(
+                "/api/student/listings", headers=api.headers_for(role)
+            )
+            assert response.status_code == 200
+            assert isinstance(response.json()["listings"], list)
 
         message = api.client.post(
             "/api/student/messages",
@@ -506,10 +529,16 @@ class TestErrorRecoveryWorkflows:
             follow_redirects=False,
         )
         assert success.status_code == 303
+        assert success.headers["location"].endswith("/admin")
         assert "access_token" in success.cookies
+
+        root = client.get("/", follow_redirects=False)
+        assert root.status_code == 303
+        assert root.headers["location"].endswith("/admin")
 
         admin_page = client.get("/admin", follow_redirects=False)
         assert admin_page.status_code == 200
+        assert 'href="http://testserver/admin">Home</a>' in admin_page.text
 
         logout = client.get("/logout", follow_redirects=False)
         assert logout.status_code == 303
