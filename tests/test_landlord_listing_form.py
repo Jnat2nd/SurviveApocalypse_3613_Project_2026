@@ -79,17 +79,18 @@ def test_unauthenticated_visitor_is_redirected_to_login(client):
     assert response.headers["location"].endswith("/login")
 
 
-def test_student_and_admin_are_redirected_to_dashboards(client):
+def test_non_landlords_are_redirected_to_primary_pages(client):
     _sign_in(client, "student", "stud-dev")
     student_response = client.get("/landlord/listings/new", follow_redirects=False)
     assert student_response.status_code == 303
-    assert student_response.headers["location"].endswith("/app")
+    assert "/app/listings" in student_response.headers["location"]
 
     client.cookies.clear()
     _sign_in(client, "admin", "admin-dev")
     admin_response = client.get("/landlord/listings/new", follow_redirects=False)
     assert admin_response.status_code == 303
-    assert admin_response.headers["location"].endswith("/admin")
+    assert "/admin/listings" in admin_response.headers["location"]
+    assert "status=pending" in admin_response.headers["location"]
 
 
 def test_landlord_can_open_the_listing_form(client):
@@ -132,6 +133,9 @@ def test_landlord_can_open_the_listing_form(client):
     assert ">Next</button>" in response.text
     assert 'id="remove-photo"' in response.text
     assert "Submit Listing" in response.text
+    assert 'Address <span class="text-danger">*</span>' in response.text
+    assert 'placeholder="e.g. 12 Oak Street, St. Augustine"' in response.text
+    assert "['address', 'Address is required.']" in response.text
 
 
 def test_submission_without_utilities_field_defaults_to_no(client, engine):
@@ -409,10 +413,69 @@ def test_required_field_errors_are_rendered_under_fields(client):
     assert "Title is required." in response.text
     assert "Description is required." in response.text
     assert "Area or location is required." in response.text
+    assert "Address is required." in response.text
     assert "Monthly rent is required." in response.text
     assert "Contact phone is required." in response.text
     assert "Contact email is required." in response.text
     assert 'data-field-error="title"' in response.text
+    assert 'data-field-error="address"' in response.text
+
+
+@pytest.mark.parametrize("address", ["", "   "])
+def test_create_listing_rejects_missing_or_blank_address(client, address):
+    _sign_in(client)
+
+    response = client.post(
+        "/landlord/listings/new",
+        data={**VALID_FORM, "address": address},
+    )
+
+    assert response.status_code == 422
+    assert "Address is required." in response.text
+    assert 'data-field-error="address"' in response.text
+
+
+@pytest.mark.parametrize("address", ["", "   "])
+def test_edit_listing_rejects_missing_or_blank_address(client, engine, address):
+    _sign_in(client)
+    with Session(engine) as session:
+        owner = session.exec(select(User).where(User.email == "landlord@example.com")).one()
+        listing = Listing(
+            landlord_id=owner.id,
+            title="Address Validation Unit",
+            description="Original details.",
+            area="st_augustine",
+            property_type="apartment",
+            address="1 Old Road",
+            price=1800,
+            security_deposit=300,
+            amenities="wifi",
+            contact_phone="555-0100",
+            contact_email="landlord@example.com",
+            photos="",
+            status="pending",
+            flag_pending=1,
+            flag_verified=0,
+            flag_active=0,
+            flag_rejected=0,
+            created_at="2099-01-01T10:00:00+00:00",
+        )
+        session.add(listing)
+        session.commit()
+        session.refresh(listing)
+        listing_id = listing.id
+
+    response = client.post(
+        f"/landlord/listings/{listing_id}/edit",
+        data={**VALID_FORM, "address": address},
+    )
+
+    assert response.status_code == 422
+    assert "Address is required." in response.text
+    assert 'data-field-error="address"' in response.text
+    with Session(engine) as session:
+        unchanged = session.get(Listing, listing_id)
+    assert unchanged.address == "1 Old Road"
 
 
 def test_invalid_price_and_email_are_rejected(client):

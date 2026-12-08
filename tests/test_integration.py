@@ -2,7 +2,7 @@
 
 import jwt
 import pytest
-from sqlmodel import select
+from sqlmodel import Session, select
 
 from app.config import get_settings
 from app.models.listing import Listing
@@ -108,6 +108,56 @@ class TestAuthenticationEndpoints:
         assert response.status_code == 422
         assert any(error["loc"] == ["body", "password"] for error in response.json()["detail"])
 
+    @pytest.mark.parametrize(
+        ("username", "password", "expected_home"),
+        [
+            ("admin", "admin-dev", "/admin/listings?status=pending"),
+            ("student", "stud-dev", "/app/listings"),
+            ("incoming", "stud-dev", "/app/listings"),
+            ("landlord", "land-dev", "/landlord/listings"),
+            ("landlord2", "land-dev", "/landlord/listings"),
+        ],
+    )
+    def test_html_login_redirects_to_role_primary_page(
+        self, client, username, password, expected_home
+    ):
+        response = client.post(
+            "/login",
+            data={"username": username, "password": password},
+            follow_redirects=False,
+        )
+
+        assert response.status_code == 303
+        assert expected_home in response.headers["location"]
+        assert "access_token" in response.cookies
+
+    @pytest.mark.parametrize(
+        ("username", "password", "expected_home"),
+        [
+            ("admin", "admin-dev", "/admin/listings?status=pending"),
+            ("student", "stud-dev", "/app/listings"),
+            ("incoming", "stud-dev", "/app/listings"),
+            ("landlord", "land-dev", "/landlord/listings"),
+            ("landlord2", "land-dev", "/landlord/listings"),
+        ],
+    )
+    def test_home_navigation_points_to_role_primary_page(
+        self, client, username, password, expected_home
+    ):
+        client.post(
+            "/login",
+            data={"username": username, "password": password},
+            follow_redirects=False,
+        )
+
+        response = client.get(expected_home)
+
+        assert response.status_code == 200
+        assert expected_home in response.text
+        assert ">Home</a>" in response.text
+        if expected_home == "/landlord/listings":
+            assert ">My listings</a>" not in response.text
+
     def test_api_without_credentials_returns_401_json_with_bearer_challenge(self, client):
         response = client.get("/api/student/listings")
 
@@ -204,6 +254,98 @@ class TestAuthenticationEndpoints:
 
         assert response.status_code == 401
         assert response.headers["www-authenticate"] == "Bearer"
+
+
+class TestRegistrationRules:
+    @staticmethod
+    def _register(client, username, email, password, role, *, follow_redirects=False):
+        return client.post(
+            "/register",
+            data={
+                "username": username,
+                "email": email,
+                "password": password,
+                "role": role,
+            },
+            follow_redirects=follow_redirects,
+        )
+
+    @staticmethod
+    def _user_by_username(engine, username):
+        with Session(engine) as session:
+            return session.exec(
+                select(User).where(User.username == username)
+            ).one_or_none()
+
+    def test_student_registration_assigns_student_role(self, client, engine):
+        response = self._register(
+            client, "johndoe", "john.doe@my.uwi.edu", "secret", "student"
+        )
+
+        assert response.status_code == 303
+        user = self._user_by_username(engine, "johndoe")
+        assert user is not None
+        assert user.email == "john.doe@my.uwi.edu"
+        assert user.role == "student"
+
+    @pytest.mark.parametrize(
+        "email",
+        ["john@gmail.com", "john@uwi.edu", "john@my.uwi.edu.evil.com"],
+    )
+    def test_student_registration_rejects_non_uwi_email(self, client, engine, email):
+        response = self._register(
+            client, "johndoe", email, "secret", "student", follow_redirects=True
+        )
+
+        assert response.status_code == 200
+        assert "Students must register with a UWI email ending in @my.uwi.edu." in response.text
+        assert self._user_by_username(engine, "johndoe") is None
+
+    @pytest.mark.parametrize(
+        "email", ["landlord@gmail.com", "owner@yahoo.com", "property@company.com"]
+    )
+    def test_landlord_registration_accepts_any_valid_email(self, client, engine, email):
+        response = self._register(
+            client, "landlorduser", email, "secret", "landlord"
+        )
+
+        assert response.status_code == 303
+        user = self._user_by_username(engine, "landlorduser")
+        assert user is not None
+        assert user.email == email
+        assert user.role == "landlord"
+
+    @pytest.mark.parametrize("role", ["", "admin"])
+    def test_registration_rejects_admin_or_missing_role(self, client, engine, role):
+        response = self._register(
+            client, "someone", "someone@my.uwi.edu", "secret", role, follow_redirects=True
+        )
+
+        assert response.status_code == 200
+        assert "Please choose Student or Landlord to register." in response.text
+        assert self._user_by_username(engine, "someone") is None
+
+    @pytest.mark.parametrize(
+        ("role", "email", "expected_home"),
+        [
+            ("student", "jane.doe@my.uwi.edu", "/app/listings"),
+            ("landlord", "jane@example.com", "/landlord/listings"),
+        ],
+    )
+    def test_registered_users_can_log_in_with_email(
+        self, client, role, email, expected_home
+    ):
+        self._register(client, "janedoe", email, "secret", role)
+
+        response = client.post(
+            "/login",
+            data={"username": email, "password": "secret"},
+            follow_redirects=False,
+        )
+
+        assert response.status_code == 303
+        assert expected_home in response.headers["location"]
+        assert "access_token" in response.cookies
 
 
 class TestListingEndpoints:

@@ -3,19 +3,27 @@
 {% block title %}Support requests · NestLink{% endblock %}
 
 {% block subpage_content %}
-<section class="container py-4">
-  <h1 class="h2">Support requests</h1>
+<section class="listings-page">
+  <div class="page-header">
+    <div>
+      <p class="page-kicker">Administrator</p>
+      <h1>Support requests</h1>
+    </div>
+  </div>
   {% if support_requests %}
   <div class="vstack gap-3">
     {% for item in support_requests %}
-    <article class="card">
+    <article class="card section-card">
       <div class="card-body">
-        <div class="d-flex justify-content-between gap-3">
-          <strong>{{ item.username }}</strong>
-          <span class="badge text-bg-secondary">{{ item.status }}</span>
+        <div class="d-flex justify-content-between align-items-start gap-3">
+          <div>
+            <p class="page-kicker mb-1">Request</p>
+            <strong class="fs-6">{{ item.username }}</strong>
+          </div>
+          <span class="status-badge {{ 'status-active' if item.status == 'open' else 'status-inactive' }}">{{ item.status | e }}</span>
         </div>
-        <p class="my-3" style="white-space: pre-wrap">{{ item.message }}</p>
-        <small class="text-muted">{{ item.created_at }}</small>
+        <p class="my-3 mb-2" style="white-space: pre-wrap">{{ item.message }}</p>
+        <small class="text-body-secondary">{{ item.created_at }}</small>
         {% if item.status == "open" %}
         <form class="resolve-request mt-3" data-id="{{ item.id }}">
           <button class="btn btn-sm btn-outline-primary" type="submit">Mark resolved</button>
@@ -26,9 +34,13 @@
     {% endfor %}
   </div>
   {% else %}
-  <p>No support requests yet.</p>
+  <div class="empty-state" role="status">
+    <div class="empty-state-icon" aria-hidden="true">OK</div>
+    <h2>No support requests</h2>
+    <p>There are no support requests right now. New requests will appear here when users need help.</p>
+  </div>
   {% endif %}
-  <p id="support-admin-status" role="status" aria-live="polite"></p>
+  <p id="support-admin-status" class="text-body-secondary small mt-3 mb-0" role="status" aria-live="polite"></p>
 </section>
 {% endblock %}
 

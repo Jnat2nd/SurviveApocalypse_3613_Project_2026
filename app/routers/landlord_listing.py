@@ -66,9 +66,12 @@ async def _landlord_or_redirect(
         )
 
     if user.role != "landlord":
-        destination = "admin_home_view" if user.role == "admin" else "user_home_view"
+        if user.role == "admin":
+            destination = str(request.url_for("admin_listings_view")) + "?status=pending"
+        else:
+            destination = request.url_for("student_listings_view")
         return None, RedirectResponse(
-            url=request.url_for(destination),
+            url=destination,
             status_code=status.HTTP_303_SEE_OTHER,
         )
 
@@ -90,6 +93,7 @@ def _validate(values: dict[str, Any]) -> tuple[dict[str, str], int, int]:
         "title": "Title is required.",
         "description": "Description is required.",
         "area": "Area or location is required.",
+        "address": "Address is required.",
         "price": "Monthly rent is required.",
         "contact_phone": "Contact phone is required.",
         "contact_email": "Contact email is required.",

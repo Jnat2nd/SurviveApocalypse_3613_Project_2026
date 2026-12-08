@@ -36,13 +36,37 @@
     </div>
   </main>
 
-  <footer class="landing-foot">
-    After <code>python manage.py init</code>:
-    <code>admin</code> / <code>admin-dev</code><span class="sep">·</span>
-    <code>student</code> / <code>stud-dev</code><span class="sep">·</span>
-    <code>incoming</code> / <code>stud-dev</code><span class="sep">·</span>
-    <code>landlord</code> / <code>land-dev</code><span class="sep">·</span>
-    <code>landlord2</code> / <code>land-dev</code>
-  </footer>
+  <section class="landing-demo" aria-labelledby="demo-accounts-heading">
+    <div class="demo-card">
+      <div class="demo-card-head">
+        <h2 class="demo-title" id="demo-accounts-heading">Demo Accounts</h2>
+        <p class="demo-subtitle">
+          Sign in with any role after <code>python manage.py init</code>.
+        </p>
+      </div>
+      <ul class="demo-accounts">
+        <li class="demo-account">
+          <span class="demo-role">Admin</span>
+          <span class="demo-credentials"><code>admin</code><span class="demo-sep">/</span><code>admin-dev</code></span>
+        </li>
+        <li class="demo-account">
+          <span class="demo-role">Student</span>
+          <span class="demo-credentials"><code>student</code><span class="demo-sep">/</span><code>stud-dev</code></span>
+        </li>
+        <li class="demo-account">
+          <span class="demo-role">Incoming</span>
+          <span class="demo-credentials"><code>incoming</code><span class="demo-sep">/</span><code>stud-dev</code></span>
+        </li>
+        <li class="demo-account">
+          <span class="demo-role">Landlord</span>
+          <span class="demo-credentials"><code>landlord</code><span class="demo-sep">/</span><code>land-dev</code></span>
+        </li>
+        <li class="demo-account">
+          <span class="demo-role">Landlord 2</span>
+          <span class="demo-credentials"><code>landlord2</code><span class="demo-sep">/</span><code>land-dev</code></span>
+        </li>
+      </ul>
+    </div>
+  </section>
 </div>
 {% endblock %}

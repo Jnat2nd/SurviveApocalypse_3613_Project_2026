@@ -9,10 +9,10 @@
 
 {% block subpage_content %}
 <section class="listing-form-page">
-  <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
+  <div class="page-header">
     <div>
+      <p class="page-kicker">Landlord workspace</p>
       <h1>{% if listing %}Edit listing{% else %}Create a listing{% endif %}</h1>
-      <p class="text-body-secondary mb-0">Add the details students need to decide whether a property fits them. Required fields are marked with an asterisk.</p>
     </div>
     <a class="btn btn-outline-secondary" href="{{ url_for('landlord_listings_view') }}">Back to my listings</a>
   </div>
@@ -57,8 +57,8 @@
               </div>
             </div>
             <div class="mt-3">
-              <label class="form-label" for="address">Address <span class="text-body-secondary">(optional)</span></label>
-              <input class="form-control{% if errors.get('address') %} is-invalid{% endif %}" type="text" id="address" name="address" value="{{ values.address | e }}" placeholder="e.g. 12 Oak Street">
+              <label class="form-label" for="address">Address <span class="text-danger">*</span></label>
+              <input class="form-control{% if errors.get('address') %} is-invalid{% endif %}" type="text" id="address" name="address" value="{{ values.address | e }}" placeholder="e.g. 12 Oak Street, St. Augustine" required>
               {{ field_error('address') }}
             </div>
           </div>
@@ -380,6 +380,7 @@
     ['title', 'Title is required.'],
     ['description', 'Description is required.'],
     ['area', 'Area or location is required.'],
+    ['address', 'Address is required.'],
     ['price', 'Monthly rent is required.'],
     ['contact_phone', 'Contact phone is required.'],
     ['contact_email', 'Contact email is required.']

@@ -1,14 +1,72 @@
 {% extends "authenticated-base.html" %}
-{% block title %}Home · NestLink{% endblock %}
-
+{% block title %}Home ? NestLink{% endblock %}
 {% block subpage_content %}
-<h1>Housing home</h1>
-<p>
-  Browse verified listings, message landlords, and map each API route to a stakeholder need.
-  Seeded listings and accounts are ready after <code>python manage.py init</code>.
-</p>
-<div class="app-actions">
-  <a href="/docs">Open API docs</a>
-  <a class="secondary" href="/app/listings">Student listings</a>
+{% if user.role == "landlord" %}
+<section class="page-header">
+  <div>
+    <p class="page-kicker">Landlord dashboard</p>
+    <h1>Manage your listings</h1>
+  </div>
+</section>
+<div class="dashboard-grid" aria-label="Landlord actions">
+  <a class="dashboard-card" href="/landlord/listings">
+    <h2>View My Listings</h2>
+    <p>See all your submitted properties, their details, and current status.</p>
+    <span class="dashboard-card-cta">View my listings &rarr;</span>
+  </a>
+  <a class="dashboard-card" href="{{ url_for('landlord_listing_new_view') }}">
+    <h2>Submit New Listing</h2>
+    <p>Create a new listing with photos, amenities, and contact details for review.</p>
+    <span class="dashboard-card-cta">Create listing &rarr;</span>
+  </a>
+  <a class="dashboard-card" href="/landlord/listings">
+    <h2>Listing Statuses</h2>
+    <p>Track whether listings are pending, approved, active, inactive, or rejected.</p>
+    <span class="dashboard-card-cta">Check statuses &rarr;</span>
+  </a>
 </div>
+{% elif user.role == "admin" %}
+<section class="page-header">
+  <div>
+    <p class="page-kicker">Administrator dashboard</p>
+    <h1>Verification queue</h1>
+  </div>
+</section>
+<div class="dashboard-grid" aria-label="Administrator actions">
+  <a class="dashboard-card" href="{{ url_for('admin_home_view') }}">
+    <h2>Admin Home</h2>
+    <p>Go to the main admin dashboard and verification actions.</p>
+    <span class="dashboard-card-cta">Open admin home &rarr;</span>
+  </a>
+  <a class="dashboard-card" href="/admin/listings">
+    <h2>All Listings</h2>
+    <p>View every submission and filter by status or area.</p>
+    <span class="dashboard-card-cta">View all listings &rarr;</span>
+  </a>
+</div>
+{% else %}
+<section class="page-header">
+  <div>
+    <p class="page-kicker">Student dashboard</p>
+    <h1>Find your next place</h1>
+  </div>
+</section>
+<div class="dashboard-grid" aria-label="Student actions">
+  <a class="dashboard-card" href="/app/listings">
+    <h2>Browse Listings</h2>
+    <p>See available, verified places in St. Augustine and Mount Hope.</p>
+    <span class="dashboard-card-cta">View listings &rarr;</span>
+  </a>
+  <a class="dashboard-card" href="/app/listings#listing-search">
+    <h2>Search &amp; Filter</h2>
+    <p>Search by keyword and filter by area, price, amenities, and sort order.</p>
+    <span class="dashboard-card-cta">Search listings &rarr;</span>
+  </a>
+  <a class="dashboard-card" href="/app/messages">
+    <h2>Contact Landlords</h2>
+    <p>Message landlords about listings and keep your conversations in one inbox.</p>
+    <span class="dashboard-card-cta">Open messages &rarr;</span>
+  </a>
+</div>
+{% endif %}
 {% endblock %}
