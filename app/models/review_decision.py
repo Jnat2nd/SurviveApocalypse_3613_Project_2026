@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import event
+from sqlalchemy import Column, Text, event
 from sqlmodel import Field, SQLModel
 
 
@@ -12,6 +12,10 @@ class ReviewDecision(SQLModel, table=True):
     admin_id: int = Field(foreign_key="user.id", index=True)
     decision: str
     reason: str = ""
+    checklist_json: str = Field(
+        default="{}",
+        sa_column=Column(Text, nullable=False, default="{}", server_default="{}"),
+    )
     timestamp: datetime = Field(
         default_factory=lambda: datetime.now(timezone.utc), index=True
     )

@@ -1,5 +1,7 @@
 """Integration tests: API contracts, authentication, persistence, and seeding."""
 
+import json
+
 import jwt
 import pytest
 from sqlalchemy import inspect, text
@@ -8,12 +10,14 @@ from sqlmodel import create_engine, select
 import app.database as database_module
 from app.config import get_settings
 from app.models.listing import Listing
+from app.models.listing_status_history import ListingStatusHistory
 from app.models.message import Message
 from app.models.review_decision import ReviewDecision
 from app.models.user import User
 from app.repositories.user import UserRepository
 from app.schemas.user import RegularUserCreate, UserUpdate
 from app.seed import seed
+from app.services import listing_review
 from app.services.auth_service import AuthService
 from app.services.user_service import UserService
 from app.utilities.security import verify_password
@@ -319,18 +323,120 @@ class TestListingEndpoints:
         page = api.client.get("/admin/listings")
         assert page.status_code == 200
         assert "Admin Queue Listing" in page.text
-        assert "Approve and publish" in page.text
+        assert "Approve and publish" not in page.text
+
+        detail = api.client.get(f"/admin/listings/{listing['id']}")
+        assert detail.status_code == 200
+        assert "Approve and publish" in detail.text
 
         response = api.client.post(
             f"/admin/listings/{listing['id']}/review",
-            data={
-                "decision": "request_changes",
-                "reason": "Please verify the address.",
-            },
+            data=api.review_form_data(
+                "request_changes",
+                reason="Please verify the address.",
+            ),
             follow_redirects=False,
         )
         assert response.status_code == 303
+        assert response.headers["location"].endswith(
+            f"/admin/listings/{listing['id']}"
+        )
         assert api.status(listing["id"]) == "changes_requested"
+
+    def test_admin_review_page_renders_every_checklist_item_and_requires_selection(
+        self, api
+    ):
+        listing = api.submit("Checklist Required Listing")
+        login = api.client.post(
+            "/login",
+            data={"username": "admin", "password": "admin-dev"},
+            follow_redirects=False,
+        )
+        assert login.status_code == 303
+
+        page = api.client.get("/admin/listings")
+        assert page.status_code == 200
+        assert "Verification checklist" not in page.text
+        detail = api.client.get(f"/admin/listings/{listing['id']}")
+        assert detail.status_code == 200
+        for item in listing_review.CHECKLIST_ITEMS:
+            assert f'data-checklist-item="{item["key"]}"' in detail.text
+            assert f'name="checklist_status_{item["key"]}"' in detail.text
+
+        incomplete = api.client.post(
+            f"/admin/listings/{listing['id']}/review",
+            data={"decision": "approve", "reason": ""},
+            follow_redirects=False,
+        )
+        assert incomplete.status_code == 303
+        assert api.status(listing["id"]) == "pending_review"
+
+    def test_checklist_outcome_controls_decision_and_is_audited(
+        self, api, persistence_session
+    ):
+        listing = api.submit("Checklist Outcome Listing")
+        statuses = {key: "PASS" for key in listing_review.CHECKLIST_KEYS}
+        statuses["price_terms"] = "FAIL"
+
+        missing_checklist = api.client.post(
+            f"/api/listings/{listing['id']}/transition",
+            json={"action": "approve"},
+            headers=api.headers_for("admin"),
+        )
+        assert missing_checklist.status_code == 422
+
+        mismatch = api.transition(
+            listing["id"],
+            "approve",
+            api.headers_for("admin"),
+            checklist=statuses,
+        )
+        assert mismatch.status_code == 422
+        assert api.status(listing["id"]) == "pending_review"
+
+        requested = api.transition(
+            listing["id"],
+            "request_changes",
+            api.headers_for("admin"),
+            reason="Please clarify the rent and utility terms.",
+            checklist=statuses,
+            checklist_notes={"price_terms": "Deposit refund terms are missing."},
+        )
+        assert requested.status_code == 200
+        decision = persistence_session.exec(
+            select(ReviewDecision).where(
+                ReviewDecision.listing_id == listing["id"]
+            )
+        ).one()
+        checklist_record = json.loads(decision.checklist_json)
+        assert checklist_record["statuses"] == statuses
+        assert checklist_record["notes"] == {
+            "price_terms": "Deposit refund terms are missing."
+        }
+
+    def test_hard_fail_checklist_item_requires_rejection(self, api):
+        listing = api.submit("Checklist Hard Fail Listing")
+        statuses = {key: "PASS" for key in listing_review.CHECKLIST_KEYS}
+        statuses["owner_verified"] = "FAIL"
+
+        mismatch = api.transition(
+            listing["id"],
+            "request_changes",
+            api.headers_for("admin"),
+            reason="Please send ownership proof.",
+            checklist=statuses,
+        )
+        assert mismatch.status_code == 422
+
+        rejected = api.transition(
+            listing["id"],
+            "reject",
+            api.headers_for("admin"),
+            reason="Ownership could not be verified.",
+            checklist=statuses,
+        )
+        assert rejected.status_code == 200
+        assert api.status(listing["id"]) == "rejected"
 
     def test_approved_listing_can_only_be_sent_back_for_changes(self, api):
         listing = api.submit("Approved Review Actions")
@@ -350,9 +456,13 @@ class TestListingEndpoints:
             "/admin/listings", params={"status": "approved"}
         )
         assert page.status_code == 200
-        assert 'name="decision" value="request_changes"' in page.text
-        assert 'name="decision" value="approve"' not in page.text
-        assert 'name="decision" value="reject"' not in page.text
+        assert 'name="decision"' not in page.text
+
+        detail = api.client.get(f"/admin/listings/{listing['id']}")
+        assert detail.status_code == 200
+        assert 'name="decision" value="request_changes"' in detail.text
+        assert 'name="decision" value="approve"' not in detail.text
+        assert 'name="decision" value="reject"' not in detail.text
 
         rejected = api.transition(
             listing["id"],
@@ -365,10 +475,10 @@ class TestListingEndpoints:
 
         requested = api.client.post(
             f"/admin/listings/{listing['id']}/review",
-            data={
-                "decision": "request_changes",
-                "reason": "Please verify the updated address.",
-            },
+            data=api.review_form_data(
+                "request_changes",
+                reason="Please verify the updated address.",
+            ),
             follow_redirects=False,
         )
         assert requested.status_code == 303
@@ -495,6 +605,200 @@ class TestPersistenceThroughApi:
         assert (stored.flag_pending, stored.flag_verified, stored.flag_active, stored.flag_rejected) == (1, 0, 0, 0)
         assert stored.title == "Persisted Pending Unit"
 
+    def test_amenity_changes_reset_approved_listing_for_review(
+        self, api, persistence_session
+    ):
+        listing = api.submit("Amenity Reverification")
+        approved = api.transition(
+            listing["id"], "approve", api.headers_for("admin")
+        )
+        assert approved.status_code == 200
+
+        updated = api.client.patch(
+            f"/api/landlord/listings/{listing['id']}",
+            json={"amenities": "parking"},
+            headers=api.headers_for("landlord"),
+        )
+
+        assert updated.status_code == 200
+        assert updated.json()["listing"]["status"] == "pending_review"
+        assert "Amenity Reverification" not in {
+            item["title"] for item in api.browse("student")
+        }
+        history = persistence_session.exec(
+            select(ListingStatusHistory).where(
+                ListingStatusHistory.listing_id == listing["id"]
+            )
+        ).all()
+        assert any(
+            record.action == "landlord_edit"
+            and record.from_status == "approved"
+            and record.to_status == "pending_review"
+            for record in history
+        )
+
+    def test_landlord_listing_detail_and_edit_requeue_published_listing(
+        self, api, persistence_session
+    ):
+        listing = api.submit("Landlord Detail Listing")
+        approved = api.transition(
+            listing["id"], "approve", api.headers_for("admin")
+        )
+        assert approved.status_code == 200
+        other_listing = api.submit(
+            "Another Landlord Listing",
+            headers=api.headers_for("landlord2"),
+            contact_email="landlord2@example.com",
+        )
+
+        login = api.client.post(
+            "/login",
+            data={"username": "landlord", "password": "land-dev"},
+            follow_redirects=False,
+        )
+        assert login.status_code == 303
+
+        queue = api.client.get("/landlord/listings")
+        assert queue.status_code == 200
+        assert f"/landlord/listings/{listing['id']}" in queue.text
+
+        detail = api.client.get(f"/landlord/listings/{listing['id']}")
+        assert detail.status_code == 200
+        assert "Landlord Detail Listing" in detail.text
+        assert "Verification checklist" not in detail.text
+        assert "Edit listing" in detail.text
+        assert api.client.get(f"/admin/listings/{listing['id']}").status_code == 401
+        assert (
+            api.client.get(f"/landlord/listings/{other_listing['id']}").status_code
+            == 404
+        )
+
+        edit_page = api.client.get(f"/landlord/listings/{listing['id']}/edit")
+        assert edit_page.status_code == 200
+        updated = api.client.post(
+            f"/landlord/listings/{listing['id']}/edit",
+            data={
+                "title": "Landlord Detail Listing Updated",
+                "description": "Updated description.",
+                "area": "st_augustine",
+                "property_type": "studio",
+                "address": "12 Oak Street",
+                "price": "2100",
+                "security_deposit": "300",
+                "utilities_included": "no",
+                "amenities": ["wifi"],
+                "contact_phone": "+15555550200",
+                "contact_email": "landlord@example.com",
+            },
+            follow_redirects=False,
+        )
+
+        assert updated.status_code == 303
+        stored = persistence_session.get(Listing, listing["id"])
+        assert stored.status == "pending_review"
+        assert stored.title == "Landlord Detail Listing Updated"
+        assert any(
+            record.action == "landlord_edit"
+            and record.from_status == "approved"
+            and record.to_status == "pending_review"
+            for record in persistence_session.exec(
+                select(ListingStatusHistory).where(
+                    ListingStatusHistory.listing_id == listing["id"]
+                )
+            ).all()
+        )
+
+    @pytest.mark.parametrize(
+        "initial_status",
+        [
+            "pending_review",
+            "active",
+            "inactive",
+            "changes_requested",
+            "rejected",
+        ],
+    )
+    def test_landlord_can_edit_listings_at_all_other_statuses(
+        self, api, persistence_session, initial_status
+    ):
+        listing = api.submit(f"Editable {initial_status}")
+        admin_headers = api.headers_for("admin")
+        landlord_headers = api.headers_for("landlord")
+        if initial_status in {"active", "inactive", "changes_requested"}:
+            assert api.transition(
+                listing["id"], "approve", admin_headers
+            ).status_code == 200
+        if initial_status in {"active", "inactive"}:
+            assert api.transition(
+                listing["id"], "activate", landlord_headers
+            ).status_code == 200
+        if initial_status == "inactive":
+            assert api.transition(
+                listing["id"], "deactivate", landlord_headers
+            ).status_code == 200
+        if initial_status == "changes_requested":
+            assert api.transition(
+                listing["id"],
+                "request_changes",
+                admin_headers,
+                reason="Please clarify the listing.",
+            ).status_code == 200
+        if initial_status == "rejected":
+            # The normal checklist helper marks the owner verification hard-fail.
+            assert api.transition(
+                listing["id"],
+                "reject",
+                admin_headers,
+                reason="Ownership could not be verified.",
+            ).status_code == 200
+
+        login = api.client.post(
+            "/login",
+            data={"username": "landlord", "password": "land-dev"},
+            follow_redirects=False,
+        )
+        assert login.status_code == 303
+        edit_page = api.client.get(f"/landlord/listings/{listing['id']}/edit")
+        assert edit_page.status_code == 200
+
+        response = api.client.post(
+            f"/landlord/listings/{listing['id']}/edit",
+            data={
+                "title": f"Edited {initial_status}",
+                "description": "Revised property information.",
+                "area": "st_augustine",
+                "property_type": "studio",
+                "address": "12 Oak Street",
+                "price": "2100",
+                "security_deposit": "300",
+                "utilities_included": "no",
+                "amenities": ["wifi"],
+                "contact_phone": "+15555550200",
+                "contact_email": "landlord@example.com",
+            },
+            follow_redirects=False,
+        )
+
+        assert response.status_code == 303
+        stored = persistence_session.get(Listing, listing["id"])
+        assert stored.status == "pending_review"
+        assert stored.flag_pending == 1
+        assert stored.flag_verified == stored.flag_active == stored.flag_rejected == 0
+        history_action = (
+            "resubmit"
+            if initial_status in {"changes_requested", "rejected"}
+            else "landlord_edit"
+        )
+        assert any(
+            record.action == history_action
+            and record.to_status == "pending_review"
+            for record in persistence_session.exec(
+                select(ListingStatusHistory).where(
+                    ListingStatusHistory.listing_id == listing["id"]
+                )
+            ).all()
+        )
+
     def test_approval_publishes_immediately_and_is_audited(
         self, api, persistence_session
     ):
@@ -513,10 +817,27 @@ class TestPersistenceThroughApi:
         decision = persistence_session.exec(
             select(ReviewDecision).where(ReviewDecision.listing_id == listing["id"])
         ).one()
+        stored_listing = persistence_session.get(Listing, listing["id"])
         assert decision.admin_id == admin_id
         assert decision.decision == "approved"
         assert decision.reason == ""
+        assert json.loads(decision.checklist_json) == {
+            "statuses": {
+                key: "PASS" for key in listing_review.CHECKLIST_KEYS
+            },
+            "notes": {},
+        }
         assert decision.timestamp is not None
+        assert stored_listing.last_verified_at is not None
+        student_login = api.client.post(
+            "/login",
+            data={"username": "student", "password": "stud-dev"},
+            follow_redirects=False,
+        )
+        assert student_login.status_code == 303
+        student_page = api.client.get("/app/listings")
+        assert "Immediate Approval" in student_page.text
+        assert "Last verified" in student_page.text
         with pytest.raises(ValueError, match="append-only"):
             persistence_session.delete(decision)
             persistence_session.commit()
@@ -652,6 +973,25 @@ class TestDatabaseServices:
             column["name"] for column in inspect(legacy_engine).get_columns("listing")
         }
         assert "ownership_documents" in columns
+        assert "last_verified_at" in columns
+
+    def test_existing_review_decision_table_is_migrated_for_checklist_json(
+        self, monkeypatch
+    ):
+        legacy_engine = create_engine("sqlite://")
+        with legacy_engine.begin() as connection:
+            connection.execute(
+                text("CREATE TABLE review_decision (id INTEGER PRIMARY KEY)")
+            )
+        monkeypatch.setattr(database_module, "engine", legacy_engine)
+
+        database_module._add_missing_review_decision_columns()
+
+        columns = {
+            column["name"]
+            for column in inspect(legacy_engine).get_columns("review_decision")
+        }
+        assert "checklist_json" in columns
 
     def test_save_password(self, test_session):
         repository = UserRepository(test_session)

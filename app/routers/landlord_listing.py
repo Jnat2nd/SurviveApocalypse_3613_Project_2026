@@ -16,6 +16,7 @@ from app.models.user import User
 from app.routers import accommodation
 from app.services import listings as listing_service
 from app.services import notifications
+from app.services.lifecycle import normalize_status
 from app.utilities.flash import flash
 from app.utilities.phone import normalize_phone
 
@@ -337,6 +338,48 @@ async def landlord_listing_new_view(request: Request, db: SessionDep):
 
 
 @router.get(
+    "/landlord/listings/{listing_id}",
+    response_class=HTMLResponse,
+    name="landlord_listing_detail_view",
+)
+async def landlord_listing_detail_view(
+    request: Request,
+    listing_id: int,
+    db: SessionDep,
+):
+    user, redirect = await _landlord_or_redirect(request, db)
+    if redirect is not None:
+        return redirect
+    result = listing_service.get_landlord_listing(user.id, listing_id)
+    if not result.get("ok"):
+        raise HTTPException(status_code=404, detail="listing not found")
+
+    listing = result["listing"]
+    listing["status"] = normalize_status(listing["status"])
+    listing["photos"] = [
+        name for name in listing.get("photos", "").split(",") if name
+    ]
+    listing["ownership_documents"] = [
+        name
+        for name in listing.get("ownership_documents", "").split(",")
+        if name
+    ]
+    listing["review_history"] = [
+        {
+            "decision": entry["decision"],
+            "reason": entry["reason"],
+            "timestamp": entry["timestamp"],
+        }
+        for entry in listing_service.review_history(listing_id)
+    ]
+    return templates.TemplateResponse(
+        request=request,
+        name="landlord_listing_detail.html",
+        context={"user": user, "listing": listing},
+    )
+
+
+@router.get(
     "/landlord/listings/{listing_id}/edit",
     response_class=HTMLResponse,
     name="landlord_listing_edit_view",
@@ -352,11 +395,6 @@ async def landlord_listing_edit_view(
     listing = db.get(Listing, listing_id)
     if listing is None or listing.landlord_id != user.id:
         raise HTTPException(status_code=404, detail="listing not found")
-    if listing.status != "changes_requested":
-        return RedirectResponse(
-            url=request.url_for("landlord_listings_view"),
-            status_code=status.HTTP_303_SEE_OTHER,
-        )
     values = {
         **DEFAULT_VALUES,
         "title": listing.title,
@@ -444,11 +482,6 @@ async def _process_listing_form(
         existing_listing = db.get(Listing, listing_id)
         if existing_listing is None or existing_listing.landlord_id != user.id:
             raise HTTPException(status_code=404, detail="listing not found")
-        if existing_listing.status != "changes_requested":
-            return RedirectResponse(
-                url=request.url_for("landlord_listings_view"),
-                status_code=status.HTTP_303_SEE_OTHER,
-            )
         existing_photos = [
             name for name in existing_listing.photos.split(",") if name
         ]

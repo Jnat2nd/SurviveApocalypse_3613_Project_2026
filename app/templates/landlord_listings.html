@@ -54,7 +54,7 @@
     <div class="col-md-6">
       <article class="card h-100">
         <div class="card-body">
-          <h2 class="h5 card-title">{{ listing.title | e }}</h2>
+          <h2 class="h5 card-title"><a href="{{ url_for('landlord_listing_detail_view', listing_id=listing.id) }}">{{ listing.title | e }}</a></h2>
           {% if listing.description %}<p class="card-text mb-2">{{ listing.description | e }}</p>{% endif %}
           <p class="card-text mb-2"><strong>Area:</strong> {{ listing.area | e }}</p>
           {% if listing.property_type %}<p class="card-text mb-2"><strong>Type:</strong> {{ listing.property_type | e }}</p>{% endif %}
@@ -73,9 +73,10 @@
             </ul>
           </div>
           {% endif %}
-          {% if listing.status == 'changes_requested' %}
-          <a class="btn btn-primary mt-3" href="{{ url_for('landlord_listing_edit_view', listing_id=listing.id) }}">Update and resubmit</a>
-          {% endif %}
+          <div class="d-flex flex-wrap gap-2 mt-3">
+            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('landlord_listing_detail_view', listing_id=listing.id) }}">View details</a>
+            <a class="btn btn-sm btn-primary" href="{{ url_for('landlord_listing_edit_view', listing_id=listing.id) }}">{% if listing.status == 'changes_requested' %}Update and resubmit{% else %}Edit listing{% endif %}</a>
+          </div>
           <div class="d-flex flex-wrap gap-2 mt-3">
             <form method="post" action="{{ url_for('landlord_listing_delete_action', listing_id=listing.id) }}" onsubmit="return confirm('Delete this listing?');">
               <button class="btn btn-sm btn-outline-danger" type="submit">Delete</button>

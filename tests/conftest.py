@@ -17,7 +17,7 @@ import app.seed as seed_module
 from app.database import get_session
 from app.main import app
 from app.seed import seed
-from app.services import housing_auth, listings
+from app.services import housing_auth, listing_review, listings
 from app.services import messaging as messaging_service
 from app.services import notifications as notifications_service
 
@@ -119,12 +119,49 @@ class ApiActions:
         assert response.status_code == 200, response.text
         return response.json()["listing"]
 
-    def transition(self, listing_id, action, headers, *, reason=""):
+    def transition(
+        self,
+        listing_id,
+        action,
+        headers,
+        *,
+        reason="",
+        checklist=None,
+        hard_fail_items=None,
+        checklist_notes=None,
+    ):
+        if action in listing_review.ACTION_OUTCOMES and checklist is None:
+            checklist = {key: "PASS" for key in listing_review.CHECKLIST_KEYS}
+            if action == "request_changes":
+                checklist["price_terms"] = "FAIL"
+            elif action == "reject":
+                checklist["owner_verified"] = "FAIL"
         return self.client.post(
             f"/api/listings/{listing_id}/transition",
-            json={"action": action, "reason": reason},
+            json={
+                "action": action,
+                "reason": reason,
+                "checklist": checklist,
+                "hard_fail_items": hard_fail_items or [],
+                "checklist_notes": checklist_notes or {},
+            },
             headers=headers,
         )
+
+    def review_form_data(self, decision, *, reason=""):
+        statuses = {key: "PASS" for key in listing_review.CHECKLIST_KEYS}
+        if decision == "request_changes":
+            statuses["price_terms"] = "FAIL"
+        elif decision == "reject":
+            statuses["owner_verified"] = "FAIL"
+        return {
+            "decision": decision,
+            "reason": reason,
+            **{
+                f"checklist_status_{key}": value
+                for key, value in statuses.items()
+            },
+        }
 
     def admin_listing(self, title, status=None):
         params = {"status": status} if status else None

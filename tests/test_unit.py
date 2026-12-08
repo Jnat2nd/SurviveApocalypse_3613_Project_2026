@@ -20,6 +20,7 @@ from app.config import (
 from app.database import is_db_not_ready_error, sqlalchemy_uri
 from app.dependencies.auth import get_api_user, is_admin, is_admin_dep, is_api_admin_dep
 from app.models.listing import Listing
+from app.models.listing_status_history import ListingStatusHistory
 from app.models.message import Message
 from app.models.user import User
 from app.services import listings
@@ -36,6 +37,7 @@ from app.services.lifecycle import (
     state_for,
     visible_to_students,
 )
+from app.services.listing_review import CHECKLIST_KEYS
 from app.services.user_service import UserService
 from app.utilities.flash import flash, get_flashed_messages
 from app.utilities.pagination import Pagination
@@ -162,6 +164,15 @@ class TestAuthService:
 
 
 FLAG_KEYS = ("flag_pending", "flag_verified", "flag_active", "flag_rejected")
+
+
+def _checklist_for_decision(action):
+    checklist = {key: "PASS" for key in CHECKLIST_KEYS}
+    if action == "request_changes":
+        checklist["price_terms"] = "FAIL"
+    elif action == "reject":
+        checklist["owner_verified"] = "FAIL"
+    return checklist
 
 
 def _row(status, **overrides):
@@ -429,6 +440,9 @@ class FakeSession:
             obj.id = self._next_id
             self._next_id += 1
 
+    def flush(self):
+        pass
+
     def delete(self, obj):
         self.deleted.append(obj)
 
@@ -513,7 +527,13 @@ class TestSubmitListingService:
         assert result["listing"]["status"] == "pending_review"
         assert result["listing"]["flag_pending"] == 1
         assert result["listing"]["landlord_id"] == OWNER["id"]
-        assert len(session.added) == 1
+        assert any(isinstance(item, Listing) for item in session.added)
+        assert any(
+            isinstance(item, ListingStatusHistory)
+            and item.action == "submit"
+            and item.to_status == "pending_review"
+            for item in session.added
+        )
         assert session.added[0].title == "New Unit"
         assert session.commits == 1
         assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00", result["listing"]["created_at"])
@@ -967,6 +987,7 @@ class TestTransitionAuthorization:
             listing.id,
             action,
             reason="Required moderation note." if action == "reject" else "",
+            checklist=_checklist_for_decision(action),
         )
 
         assert result["ok"] is True
