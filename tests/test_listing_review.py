@@ -1,58 +1,67 @@
-from app.services.listing_review import CHECKLIST_KEYS, evaluate_checklist
+from app.services.listing_review import CHECKLIST_FIELDS, evaluate_checklist
 
 
-def _passing_checklist():
-    return {key: "PASS" for key in CHECKLIST_KEYS}
+def _all_fields():
+    return [field["key"] for field in CHECKLIST_FIELDS]
 
 
-def test_all_passing_checklist_approves():
-    result = evaluate_checklist(_passing_checklist())
+def test_checklist_covers_listing_submission_fields_in_form_order():
+    assert _all_fields() == [
+        "title",
+        "description",
+        "area",
+        "property_type",
+        "address",
+        "price",
+        "security_deposit",
+        "utilities_included",
+        "amenities",
+        "contact_phone",
+        "contact_email",
+        "photos",
+        "ownership_documents",
+    ]
+
+
+def test_approval_requires_every_submission_field_checked():
+    result = evaluate_checklist(_all_fields(), "approve")
 
     assert result["ok"] is True
-    assert result["outcome"] == "approved"
+    assert result["all_fields_reviewed"] is True
+    assert result["unchecked_fields"] == []
 
 
-def test_fixable_failure_requests_changes():
-    statuses = _passing_checklist()
-    statuses["price_terms"] = "FAIL"
+def test_incomplete_checklist_blocks_approval():
+    result = evaluate_checklist(_all_fields()[:-1], "approve")
 
-    result = evaluate_checklist(statuses)
+    assert result["ok"] is False
+    assert result["code"] == "checklist_incomplete"
+
+
+def test_request_changes_can_be_submitted_with_unchecked_fields():
+    result = evaluate_checklist(["title", "price"], "request_changes")
 
     assert result["ok"] is True
-    assert result["outcome"] == "changes_requested"
-    assert result["failed_keys"] == ["price_terms"]
+    assert result["reviewed_fields"] == ["title", "price"]
+    assert result["all_fields_reviewed"] is False
+    assert result["unchecked_fields"] == [
+        field["key"] for field in CHECKLIST_FIELDS if field["key"] not in {"title", "price"}
+    ]
 
 
-def test_hard_fail_and_conditional_hard_fail_reject():
-    statuses = _passing_checklist()
-    statuses["owner_verified"] = "FAIL"
-    assert evaluate_checklist(statuses)["outcome"] == "rejected"
+def test_rejection_can_be_submitted_without_checking_fields():
+    result = evaluate_checklist([], "reject")
 
-    statuses = _passing_checklist()
-    statuses["structure_sound"] = "FAIL"
-    result = evaluate_checklist(
-        statuses,
-        hard_fail_items=["structure_sound"],
-    )
-    assert result["outcome"] == "rejected"
+    assert result["ok"] is True
+    assert result["reviewed_fields"] == []
+    assert result["all_fields_reviewed"] is False
 
 
-def test_not_applicable_is_allowed_only_for_configured_items():
-    statuses = _passing_checklist()
-    statuses["completion_cert"] = "N/A"
-    assert evaluate_checklist(statuses)["outcome"] == "approved"
+def test_unknown_or_duplicate_fields_are_rejected():
+    unknown = evaluate_checklist(["not_a_submission_field"], "approve")
+    duplicate = evaluate_checklist(["title", "title"], "request_changes")
 
-    statuses["owner_verified"] = "N/A"
-    result = evaluate_checklist(statuses)
-    assert result["ok"] is False
-    assert result["code"] == "invalid_checklist"
-
-
-def test_every_checklist_key_is_required():
-    statuses = _passing_checklist()
-    statuses.pop("owner_verified")
-
-    result = evaluate_checklist(statuses)
-
-    assert result["ok"] is False
-    assert result["code"] == "invalid_checklist"
+    assert unknown["ok"] is False
+    assert unknown["code"] == "invalid_checklist"
+    assert duplicate["ok"] is False
+    assert duplicate["code"] == "invalid_checklist"

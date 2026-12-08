@@ -1,164 +1,17 @@
 {
-  "sections": [
-    {
-      "key": "legal_documents",
-      "label": "Legal and documents",
-      "items": [
-        {
-          "key": "owner_verified",
-          "label": "Owner or authorised agent confirmed",
-          "hard_fail": true,
-          "allow_na": false
-        },
-        {
-          "key": "completion_cert",
-          "label": "Municipal Corporation approved plan and completion certificate",
-          "hard_fail": false,
-          "allow_na": true
-        },
-        {
-          "key": "utility_certs",
-          "label": "WASA and T&TEC completion certificates, where applicable",
-          "hard_fail": false,
-          "allow_na": true
-        },
-        {
-          "key": "rent_board_reg",
-          "label": "Landlord registered with the Rent Assessment Board",
-          "hard_fail": false,
-          "allow_na": true
-        },
-        {
-          "key": "price_terms",
-          "label": "Total rent, deposit and return terms, and utilities included or excluded",
-          "hard_fail": false,
-          "allow_na": false
-        }
-      ]
-    },
-    {
-      "key": "property_condition",
-      "label": "Property condition",
-      "items": [
-        {
-          "key": "structure_sound",
-          "label": "Roof, walls and floors sound; no major leaks, damp or mould",
-          "hard_fail": false,
-          "conditional_hard_fail": "Unsafe condition",
-          "allow_na": false
-        },
-        {
-          "key": "doors_windows",
-          "label": "Doors and windows secure and working",
-          "hard_fail": false,
-          "allow_na": false
-        },
-        {
-          "key": "matches_listing",
-          "label": "Unit matches the listing photos",
-          "hard_fail": false,
-          "conditional_hard_fail": "Photos are misleading",
-          "allow_na": false
-        }
-      ]
-    },
-    {
-      "key": "amenities",
-      "label": "Amenities",
-      "items": [
-        {
-          "key": "running_water",
-          "label": "Running water",
-          "hard_fail": true,
-          "allow_na": false
-        },
-        {
-          "key": "sanitation",
-          "label": "Working toilet, bath or shower, and sink",
-          "hard_fail": true,
-          "allow_na": false
-        },
-        {
-          "key": "electricity_safe",
-          "label": "Safe electricity supply; lights and sockets work",
-          "hard_fail": false,
-          "conditional_hard_fail": "Hazardous electrical supply",
-          "allow_na": false
-        },
-        {
-          "key": "ventilation_light",
-          "label": "Ventilation and natural light in sleeping areas",
-          "hard_fail": false,
-          "allow_na": false
-        },
-        {
-          "key": "cooking",
-          "label": "Cooking facilities or kitchen access",
-          "hard_fail": false,
-          "allow_na": false
-        },
-        {
-          "key": "wifi_declared",
-          "label": "Wi-Fi availability declared accurately",
-          "hard_fail": false,
-          "allow_na": false
-        },
-        {
-          "key": "furnishing_declared",
-          "label": "Furnished or unfurnished stated accurately",
-          "hard_fail": false,
-          "allow_na": false
-        }
-      ]
-    },
-    {
-      "key": "safety",
-      "label": "Safety",
-      "items": [
-        {
-          "key": "secure_entry",
-          "label": "Working locks and secure entry",
-          "hard_fail": false,
-          "allow_na": false
-        },
-        {
-          "key": "no_exposed_wiring",
-          "label": "No exposed wiring or electrical hazards",
-          "hard_fail": true,
-          "allow_na": false
-        },
-        {
-          "key": "fire_equipment",
-          "label": "Smoke alarm and fire extinguisher present (university policy)",
-          "hard_fail": false,
-          "allow_na": false
-        },
-        {
-          "key": "safe_egress",
-          "label": "Clear exit route; safe stairs and railings",
-          "hard_fail": false,
-          "conditional_hard_fail": "Exit route blocked or unsafe",
-          "allow_na": false
-        },
-        {
-          "key": "gas_safe",
-          "label": "Gas cylinder and stove installed safely, if used",
-          "hard_fail": false,
-          "allow_na": true
-        },
-        {
-          "key": "occupancy_limit",
-          "label": "Maximum occupants per bedroom set by the university",
-          "hard_fail": false,
-          "allow_na": false
-        },
-        {
-          "key": "flood_lighting_note",
-          "label": "Flood risk and outdoor lighting noted",
-          "hard_fail": false,
-          "allow_na": true
-        }
-      ]
-    }
+  "fields": [
+    { "key": "title", "label": "Listing title" },
+    { "key": "description", "label": "Description" },
+    { "key": "area", "label": "Area / location" },
+    { "key": "property_type", "label": "Property type" },
+    { "key": "address", "label": "Address" },
+    { "key": "price", "label": "Monthly rent" },
+    { "key": "security_deposit", "label": "Security deposit" },
+    { "key": "utilities_included", "label": "Utilities included" },
+    { "key": "amenities", "label": "Amenities" },
+    { "key": "contact_phone", "label": "Contact phone" },
+    { "key": "contact_email", "label": "Contact email" },
+    { "key": "photos", "label": "Images" },
+    { "key": "ownership_documents", "label": "Proof of ownership" }
   ]
 }

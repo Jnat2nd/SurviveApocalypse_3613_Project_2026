@@ -359,9 +359,11 @@ class TestListingEndpoints:
         assert "Verification checklist" not in page.text
         detail = api.client.get(f"/admin/listings/{listing['id']}")
         assert detail.status_code == 200
-        for item in listing_review.CHECKLIST_ITEMS:
-            assert f'data-checklist-item="{item["key"]}"' in detail.text
-            assert f'name="checklist_status_{item["key"]}"' in detail.text
+        assert "Preview of submission" in detail.text
+        assert "List of submission fields" in detail.text
+        for field in listing_review.CHECKLIST_FIELDS:
+            assert f'data-checklist-field="{field["key"]}"' in detail.text
+            assert f'name="reviewed_field_{field["key"]}"' in detail.text
 
         incomplete = api.client.post(
             f"/admin/listings/{listing['id']}/review",
@@ -371,12 +373,13 @@ class TestListingEndpoints:
         assert incomplete.status_code == 303
         assert api.status(listing["id"]) == "pending_review"
 
-    def test_checklist_outcome_controls_decision_and_is_audited(
+    def test_approval_requires_all_fields_but_other_decisions_can_be_partial(
         self, api, persistence_session
     ):
         listing = api.submit("Checklist Outcome Listing")
-        statuses = {key: "PASS" for key in listing_review.CHECKLIST_KEYS}
-        statuses["price_terms"] = "FAIL"
+        reviewed_fields = [
+            field["key"] for field in listing_review.CHECKLIST_FIELDS[:-1]
+        ]
 
         missing_checklist = api.client.post(
             f"/api/listings/{listing['id']}/transition",
@@ -389,7 +392,7 @@ class TestListingEndpoints:
             listing["id"],
             "approve",
             api.headers_for("admin"),
-            checklist=statuses,
+            reviewed_fields=reviewed_fields,
         )
         assert mismatch.status_code == 422
         assert api.status(listing["id"]) == "pending_review"
@@ -399,8 +402,7 @@ class TestListingEndpoints:
             "request_changes",
             api.headers_for("admin"),
             reason="Please clarify the rent and utility terms.",
-            checklist=statuses,
-            checklist_notes={"price_terms": "Deposit refund terms are missing."},
+            reviewed_fields=reviewed_fields,
         )
         assert requested.status_code == 200
         decision = persistence_session.exec(
@@ -409,34 +411,29 @@ class TestListingEndpoints:
             )
         ).one()
         checklist_record = json.loads(decision.checklist_json)
-        assert checklist_record["statuses"] == statuses
-        assert checklist_record["notes"] == {
-            "price_terms": "Deposit refund terms are missing."
-        }
+        assert checklist_record["reviewed_fields"] == reviewed_fields
+        assert checklist_record["unchecked_fields"] == [
+            listing_review.CHECKLIST_FIELDS[-1]["key"]
+        ]
+        assert checklist_record["all_fields_reviewed"] is False
 
-    def test_hard_fail_checklist_item_requires_rejection(self, api):
-        listing = api.submit("Checklist Hard Fail Listing")
-        statuses = {key: "PASS" for key in listing_review.CHECKLIST_KEYS}
-        statuses["owner_verified"] = "FAIL"
-
-        mismatch = api.transition(
-            listing["id"],
-            "request_changes",
-            api.headers_for("admin"),
-            reason="Please send ownership proof.",
-            checklist=statuses,
-        )
-        assert mismatch.status_code == 422
-
+    def test_rejection_can_record_incomplete_field_review(self, api, persistence_session):
+        listing = api.submit("Partial Review Rejection")
         rejected = api.transition(
             listing["id"],
             "reject",
             api.headers_for("admin"),
-            reason="Ownership could not be verified.",
-            checklist=statuses,
+            reason="The submitted contact information is invalid.",
+            reviewed_fields=["contact_email"],
         )
         assert rejected.status_code == 200
         assert api.status(listing["id"]) == "rejected"
+        decision = persistence_session.exec(
+            select(ReviewDecision).where(ReviewDecision.listing_id == listing["id"])
+        ).one()
+        checklist_record = json.loads(decision.checklist_json)
+        assert checklist_record["reviewed_fields"] == ["contact_email"]
+        assert checklist_record["all_fields_reviewed"] is False
 
     def test_approved_listing_can_only_be_sent_back_for_changes(self, api):
         listing = api.submit("Approved Review Actions")
@@ -820,10 +817,11 @@ class TestPersistenceThroughApi:
         assert decision.decision == "approved"
         assert decision.reason == ""
         assert json.loads(decision.checklist_json) == {
-            "statuses": {
-                key: "PASS" for key in listing_review.CHECKLIST_KEYS
-            },
-            "notes": {},
+            "reviewed_fields": [
+                field["key"] for field in listing_review.CHECKLIST_FIELDS
+            ],
+            "unchecked_fields": [],
+            "all_fields_reviewed": True,
         }
         assert decision.timestamp is not None
         assert stored_listing.last_verified_at is not None

@@ -408,9 +408,7 @@ def transition(
     action: str,
     reason: str = "",
     *,
-    checklist: dict[str, str] | None = None,
-    hard_fail_items: list[str] | None = None,
-    checklist_notes: dict[str, str] | None = None,
+    reviewed_fields: list[str] | None = None,
 ) -> dict[str, Any]:
     actor = get_user(actor_id)
     if not actor:
@@ -452,23 +450,9 @@ def transition(
 
         review_checklist = None
         if action in ACTION_OUTCOMES:
-            review_checklist = evaluate_checklist(
-                checklist,
-                hard_fail_items,
-                checklist_notes,
-            )
+            review_checklist = evaluate_checklist(reviewed_fields, action)
             if not review_checklist.get("ok"):
                 return review_checklist
-            expected_outcome = ACTION_OUTCOMES[action]
-            if review_checklist["outcome"] != expected_outcome:
-                return {
-                    "ok": False,
-                    "code": "checklist_outcome_mismatch",
-                    "error": (
-                        "The checklist outcome is "
-                        f"{review_checklist['outcome']}; select the matching decision."
-                    ),
-                }
 
         updated = result["row"]
         previous_status = normalize_status(listing.status)
@@ -506,8 +490,11 @@ def transition(
                     reason=reason,
                     checklist_json=json.dumps(
                         {
-                            "statuses": review_checklist["statuses"],
-                            "notes": review_checklist["notes"],
+                            "reviewed_fields": review_checklist["reviewed_fields"],
+                            "unchecked_fields": review_checklist["unchecked_fields"],
+                            "all_fields_reviewed": review_checklist[
+                                "all_fields_reviewed"
+                            ],
                         },
                         sort_keys=True,
                     ),
