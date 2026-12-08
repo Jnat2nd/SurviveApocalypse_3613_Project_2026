@@ -1,0 +1,69 @@
+{% extends "authenticated-base.html" %}
+{% block title %}{{ listing.title | e }} · My Listing{% endblock %}
+{% block subpage_content %}
+<section class="listing-detail-page">
+  <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
+    <div>
+      <h1>{{ listing.title | e }}</h1>
+      <p class="text-body-secondary mb-0">Your listing details and administrator feedback.</p>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+      <a class="btn btn-primary" href="{{ url_for('landlord_listing_edit_view', listing_id=listing.id) }}">Edit listing</a>
+      <a class="btn btn-outline-secondary" href="{{ url_for('landlord_listings_view') }}">Back to my listings</a>
+    </div>
+  </div>
+
+  <article class="card mb-4">
+    <div class="card-body">
+      <h2 class="h4">Listing details</h2>
+      {% if listing.description %}<p>{{ listing.description | e }}</p>{% endif %}
+      <dl class="row">
+        <dt class="col-sm-4">Status</dt><dd class="col-sm-8">{{ listing.status | replace('_', ' ') | title | e }}</dd>
+        <dt class="col-sm-4">Area</dt><dd class="col-sm-8">{{ listing.area | e }}</dd>
+        <dt class="col-sm-4">Property type</dt><dd class="col-sm-8">{{ listing.property_type | e }}</dd>
+        <dt class="col-sm-4">Address</dt><dd class="col-sm-8">{{ listing.address | e }}</dd>
+        <dt class="col-sm-4">Monthly rent</dt><dd class="col-sm-8">{{ listing.price | e }}</dd>
+        <dt class="col-sm-4">Security deposit</dt><dd class="col-sm-8">{{ listing.security_deposit | e }}</dd>
+        <dt class="col-sm-4">Amenities</dt><dd class="col-sm-8">{{ listing.amenities | e }}</dd>
+        <dt class="col-sm-4">Contact phone</dt><dd class="col-sm-8">{{ listing.contact_phone | e }}</dd>
+        <dt class="col-sm-4">Contact email</dt><dd class="col-sm-8">{{ listing.contact_email | e }}</dd>
+      </dl>
+
+      <h3 class="h6">Photos</h3>
+      {% if listing.photos %}
+      <div class="row g-3 mb-3">
+        {% for photo in listing.photos %}
+        <div class="col-sm-6 col-lg-4">
+          <a href="{{ photo.url | e }}" target="_blank" rel="noopener">
+            <img class="img-fluid rounded" src="{{ photo.url | e }}" alt="Listing photo {{ loop.index }}">
+          </a>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}<p>None supplied.</p>{% endif %}
+
+      <h3 class="h6">Proof of ownership</h3>
+      {% if listing.ownership_documents %}
+      <p>{{ listing.ownership_documents | length }} document(s) on file. You can replace or remove them when editing.</p>
+      {% else %}<p>None supplied.</p>{% endif %}
+    </div>
+  </article>
+
+  <section class="card">
+    <div class="card-body">
+      <h2 class="h4">Administrator feedback</h2>
+      {% if listing.review_history %}
+      <ol class="mb-0">
+        {% for entry in listing.review_history %}
+        <li class="mb-2">
+          {{ entry.timestamp.strftime('%Y-%m-%d %H:%M UTC') }} — {{ entry.decision | replace('_', ' ') | title | e }}{% if entry.reason %}: {{ entry.reason | e }}{% endif %}
+        </li>
+        {% endfor %}
+      </ol>
+      {% else %}
+      <p class="mb-0">No administrator feedback yet.</p>
+      {% endif %}
+    </div>
+  </section>
+</section>
+{% endblock %}

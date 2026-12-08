@@ -1,10 +1,18 @@
-from fastapi import Request
-from fastapi.responses import HTMLResponse
+import json
+
+from fastapi import BackgroundTasks, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from starlette.datastructures import FormData
 
 from app.dependencies.auth import AdminDep
 from app.dependencies.session import SessionDep
+from app.models.listing import Listing
 from app.repositories.user import UserRepository
+from app.routers.user_home import listing_photo_url
+from app.services import listing_review, notifications
 from app.services import listings as listing_service
+from app.services.lifecycle import normalize_status
+from app.utilities.flash import flash
 
 from . import router, templates
 
@@ -29,14 +37,15 @@ async def admin_listings_view(
     request: Request,
     user: AdminDep,
     db: SessionDep,
-    status: str | None = None,
+    status: str = "pending_review",
     area: str | None = None,
 ):
+    selected_status = status
     user_repo = UserRepository(db)
     landlord_cache = {}
     rows = []
 
-    for item in listing_service.list_all(status=status, area=area):
+    for item in listing_service.list_all(status=selected_status or None, area=area):
         landlord_id = item.get("landlord_id")
         if landlord_id not in landlord_cache:
             landlord_cache[landlord_id] = user_repo.get_by_id(landlord_id)
@@ -57,7 +66,7 @@ async def admin_listings_view(
         context={
             "user": user,
             "listings": rows,
-            "status": status,
+            "status": selected_status,
             "filters": {
                 "status": status or "",
                 "area": area or "",
@@ -66,3 +75,92 @@ async def admin_listings_view(
             "allowed_areas": listing_service.AREA_OPTIONS,
         },
     )
+
+
+@router.get(
+    "/admin/listings/{listing_id}",
+    response_class=HTMLResponse,
+    name="admin_listing_detail_view",
+)
+async def admin_listing_detail_view(
+    listing_id: int,
+    request: Request,
+    user: AdminDep,
+    db: SessionDep,
+):
+    listing = db.get(Listing, listing_id)
+    if listing is None:
+        raise HTTPException(status_code=404, detail="listing not found")
+
+    user_repo = UserRepository(db)
+    landlord = user_repo.get_by_id(listing.landlord_id)
+    detail = listing.model_dump()
+    detail["status"] = normalize_status(listing.status)
+    detail["ownership_documents"] = [
+        name for name in listing.ownership_documents.split(",") if name
+    ]
+    detail["photos"] = [
+        {"name": name, "url": listing_photo_url(request, name)}
+        for name in listing.photos.split(",")
+        if name
+    ]
+    detail["review_history"] = listing_service.review_history(listing_id)
+    for decision in detail["review_history"]:
+        checklist_record = json.loads(decision.get("checklist_json") or "{}")
+        decision["reviewed_fields"] = checklist_record.get("reviewed_fields")
+        decision["legacy_checklist"] = checklist_record.get("statuses")
+        reviewer = user_repo.get_by_id(decision["admin_id"])
+        decision["admin_name"] = (
+            reviewer.display_name or reviewer.username if reviewer else "Unknown"
+        )
+
+    return templates.TemplateResponse(
+        request=request,
+        name="admin_listing_detail.html",
+        context={
+            "user": user,
+            "listing": detail,
+            "landlord": landlord,
+            "checklist_fields": listing_review.CHECKLIST_FIELDS,
+        },
+    )
+
+
+@router.post("/admin/listings/{listing_id}/review")
+async def admin_review_listing_action(
+    request: Request,
+    listing_id: int,
+    user: AdminDep,
+    background_tasks: BackgroundTasks,
+    decision: str = Form(...),
+    reason: str = Form(""),
+):
+    form = await request.form()
+    result = listing_service.transition(
+        user.id,
+        listing_id,
+        decision,
+        reason=reason,
+        reviewed_fields=_read_reviewed_fields(form),
+    )
+    if result.get("ok"):
+        background_tasks.add_task(
+            notifications.notify_listing_update,
+            listing_id,
+            reason,
+        )
+        flash(request, f"Listing review saved: {result['listing']['status']}.", "success")
+    else:
+        flash(request, result.get("error", "Unable to save listing review."), "danger")
+    return RedirectResponse(
+        url=request.url_for("admin_listing_detail_view", listing_id=listing_id),
+        status_code=303,
+    )
+
+
+def _read_reviewed_fields(form: FormData) -> list[str]:
+    reviewed_fields = []
+    for field in listing_review.CHECKLIST_FIELDS:
+        field_name = f"reviewed_field_{field['key']}"
+        reviewed_fields.extend([field["key"]] * len(form.getlist(field_name)))
+    return reviewed_fields

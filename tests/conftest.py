@@ -17,7 +17,7 @@ import app.seed as seed_module
 from app.database import get_session
 from app.main import app
 from app.seed import seed
-from app.services import housing_auth, listings
+from app.services import housing_auth, listing_review, listings
 from app.services import messaging as messaging_service
 from app.services import notifications as notifications_service
 
@@ -119,12 +119,38 @@ class ApiActions:
         assert response.status_code == 200, response.text
         return response.json()["listing"]
 
-    def transition(self, listing_id, action, headers):
+    def transition(
+        self,
+        listing_id,
+        action,
+        headers,
+        *,
+        reason="",
+        reviewed_fields=None,
+    ):
+        if action in listing_review.ACTION_OUTCOMES and reviewed_fields is None:
+            reviewed_fields = [
+                field["key"] for field in listing_review.CHECKLIST_FIELDS
+            ]
         return self.client.post(
             f"/api/listings/{listing_id}/transition",
-            json={"action": action},
+            json={
+                "action": action,
+                "reason": reason,
+                "reviewed_fields": reviewed_fields or [],
+            },
             headers=headers,
         )
+
+    def review_form_data(self, decision, *, reason=""):
+        return {
+            "decision": decision,
+            "reason": reason,
+            **{
+                f"reviewed_field_{field['key']}": field["key"]
+                for field in listing_review.CHECKLIST_FIELDS
+            },
+        }
 
     def admin_listing(self, title, status=None):
         params = {"status": status} if status else None

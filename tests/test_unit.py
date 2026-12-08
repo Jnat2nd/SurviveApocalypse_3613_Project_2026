@@ -20,6 +20,7 @@ from app.config import (
 from app.database import is_db_not_ready_error, sqlalchemy_uri
 from app.dependencies.auth import get_api_user, is_admin, is_admin_dep, is_api_admin_dep
 from app.models.listing import Listing
+from app.models.listing_status_history import ListingStatusHistory
 from app.models.message import Message
 from app.models.user import User
 from app.services import listings
@@ -36,6 +37,7 @@ from app.services.lifecycle import (
     state_for,
     visible_to_students,
 )
+from app.services.listing_review import CHECKLIST_FIELDS
 from app.services.user_service import UserService
 from app.utilities.flash import flash, get_flashed_messages
 from app.utilities.pagination import Pagination
@@ -198,6 +200,10 @@ class TestAuthService:
 FLAG_KEYS = ("flag_pending", "flag_verified", "flag_active", "flag_rejected")
 
 
+def _all_checklist_fields():
+    return [field["key"] for field in CHECKLIST_FIELDS]
+
+
 def _row(status, **overrides):
     row = {
         "id": 1,
@@ -248,10 +254,10 @@ class TestLifecycleTransitions:
         _assert_result(result, "active", (0, 0, 1, 0))
         assert result["changed"] is True
 
-    def test_approved_can_be_rejected(self):
-        result = apply_action(_row("approved"), "reject")
+    def test_approved_can_request_changes(self):
+        result = apply_action(_row("approved"), "request_changes")
 
-        _assert_result(result, "rejected", (0, 0, 0, 1))
+        _assert_result(result, "changes_requested", (0, 0, 0, 0))
 
     def test_active_to_inactive(self):
         result = apply_action(_row("active"), "deactivate")
@@ -267,13 +273,13 @@ class TestLifecycleTransitions:
     def test_rejected_to_pending_resubmit(self):
         result = apply_action(_row("rejected"), "resubmit")
 
-        _assert_result(result, "pending", (1, 0, 0, 0))
+        _assert_result(result, "pending_review", (1, 0, 0, 0))
         assert result["changed"] is True
 
     def test_submit_is_noop_only_from_pending(self):
         noop = apply_action(_row("pending"), "submit")
 
-        _assert_result(noop, "pending", (1, 0, 0, 0))
+        _assert_result(noop, "pending_review", (1, 0, 0, 0))
         assert noop["changed"] is False
 
         invalid = apply_action(_row("active"), "submit")
@@ -290,6 +296,7 @@ class TestLifecycleTransitions:
             ("pending", "resubmit"),
             ("approved", "verify"),
             ("approved", "approve"),
+            ("approved", "reject"),
             ("approved", "deactivate"),
             ("approved", "resubmit"),
             ("rejected", "verify"),
@@ -354,7 +361,12 @@ class TestLifecycleTransitions:
 
     @pytest.mark.parametrize(
         ("raw", "expected"),
-        [("  PENDING  ", "pending"), ("Verified", "approved"), (None, "")],
+        [
+            ("  PENDING  ", "pending_review"),
+            ("Verified", "approved"),
+            ("Changes Requested", "changes_requested"),
+            (None, ""),
+        ],
     )
     def test_normalize_status_strips_and_lowercases(self, raw, expected):
         assert normalize_status(raw) == expected
@@ -391,8 +403,10 @@ class TestLifecycleTransitions:
     @pytest.mark.parametrize(
         ("status", "visible", "message_allowed"),
         [
+            ("pending_review", False, False),
             ("pending", False, False),
-            ("approved", False, False),
+            ("approved", True, True),
+            ("changes_requested", False, False),
             ("rejected", False, False),
             ("active", True, True),
             ("inactive", False, False),
@@ -421,7 +435,7 @@ class TestLifecycleTransitions:
 
         result = apply_action(listed, "resubmit")
 
-        _assert_result(result, "pending", (1, 0, 0, 0))
+        _assert_result(result, "pending_review", (1, 0, 0, 0))
 
 
 class FakeResult:
@@ -455,6 +469,9 @@ class FakeSession:
             obj.id = self._next_id
             self._next_id += 1
 
+    def flush(self):
+        pass
+
     def delete(self, obj):
         self.deleted.append(obj)
 
@@ -475,6 +492,9 @@ class FakeSession:
 
     def commit(self):
         self.commits += 1
+
+    def flush(self):
+        pass
 
     def refresh(self, obj):
         pass
@@ -503,7 +523,7 @@ def _listing(status="pending", landlord_id=OWNER["id"], **overrides):
         "contact_email": "owner@example.com",
         "photos": "",
         "status": status,
-        "flag_pending": int(status == "pending"),
+        "flag_pending": int(status in {"pending", "pending_review"}),
         "flag_verified": int(status == "approved"),
         "flag_active": int(status == "active"),
         "flag_rejected": int(status == "rejected"),
@@ -536,11 +556,25 @@ class TestSubmitListingService:
         )
 
         assert result["ok"] is True
-        assert result["listing"]["status"] == "pending"
+        assert result["listing"]["status"] == "pending_review"
         assert result["listing"]["flag_pending"] == 1
         assert result["listing"]["landlord_id"] == OWNER["id"]
-        assert len(session.added) == 1
-        assert session.added[0].title == "New Unit"
+        assert any(isinstance(item, Listing) for item in session.added)
+        assert any(
+            isinstance(item, ListingStatusHistory)
+            and item.action == "submit"
+            and item.to_status == "pending_review"
+            for item in session.added
+        )
+        listing = next(item for item in session.added if isinstance(item, Listing))
+        history = next(
+            item
+            for item in session.added
+            if isinstance(item, ListingStatusHistory)
+        )
+        assert listing.title == "New Unit"
+        assert history.action == "submit"
+        assert history.to_status == "pending_review"
         assert session.commits == 1
         assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00", result["listing"]["created_at"])
 
@@ -630,21 +664,25 @@ class TestSubmitListingService:
             "desk",
             "dishwasher",
             "ensuite",
-            "electricity",
+            "electricity_included",
             "furnished",
             "garden",
             "gym",
             "laundry",
             "parking",
             "river-view",
+            "security",
             "security_cameras",
             "shared-kitchen",
             "shared_bathroom",
             "shared_bedroom",
             "storage",
-            "stove",
             "study_area",
+            "stove",
             "water",
+            "electricity",
+            "water_included",
+            "utilities_included",
             "wifi",
         }
         assert set(listings.AMENITY_OPTIONS) == expected
@@ -662,7 +700,7 @@ class TestBrowseService:
     def test_only_active_listings_are_visible(self, monkeypatch):
         rows = [
             _listing(status="pending", id=1),
-            _listing(status="approved", id=2),
+            _listing(status="approved", id=2, title="Approved"),
             _listing(status="rejected", id=3),
             _listing(status="inactive", id=4),
             _listing(status="active", id=5, title="Visible"),
@@ -672,8 +710,11 @@ class TestBrowseService:
         result = listings.browse_for_students(STUDENT["id"])
 
         assert result["ok"] is True
-        assert [item["id"] for item in result["listings"]] == [5]
-        assert result["listings"][0]["title"] == "Visible"
+        assert [item["id"] for item in result["listings"]] == [2, 5]
+        assert [item["title"] for item in result["listings"]] == [
+            "Approved",
+            "Visible",
+        ]
 
     @pytest.mark.parametrize(
         ("filters", "expected_ids"),
@@ -752,14 +793,23 @@ class TestBrowseService:
         assert result["ok"] is False
         assert result["code"] == code
 
-    @pytest.mark.parametrize("actor", [None, ADMIN, OWNER])
-    def test_browse_requires_student_role(self, monkeypatch, actor):
+    @pytest.mark.parametrize("actor", [None, {"id": 8, "role": "guest"}])
+    def test_browse_rejects_unknown_roles(self, monkeypatch, actor):
         _patch_listings(monkeypatch, actor, FakeSession([]))
         actor_id = (actor or {}).get("id", 999)
 
         result = listings.browse_for_students(actor_id)
 
         assert result == {"ok": False, "error": "students only"}
+
+    @pytest.mark.parametrize("actor", [ADMIN, OWNER])
+    def test_admin_and_landlord_can_browse_student_listings(self, monkeypatch, actor):
+        _patch_listings(monkeypatch, actor, FakeSession([_listing(status="active")]))
+
+        result = listings.browse_for_students(actor["id"])
+
+        assert result["ok"] is True
+        assert len(result["listings"]) == 1
 
     def test_provisional_student_is_not_blocked(self, monkeypatch):
         provisional = {
@@ -820,7 +870,9 @@ class TestMessageService:
         assert result == {"ok": False, "error": "listing not found"}
         assert session.added == []
 
-    @pytest.mark.parametrize("status", ["pending", "approved", "rejected", "inactive"])
+    @pytest.mark.parametrize(
+        "status", ["pending", "changes_requested", "rejected", "inactive"]
+    )
     def test_non_messageable_status_is_rejected(self, monkeypatch, status):
         session = _patch_listings(
             monkeypatch, STUDENT, FakeSession([_listing(status=status)])
@@ -973,7 +1025,13 @@ class TestTransitionAuthorization:
         listing = _listing()
         session = _patch_listings(monkeypatch, ADMIN, FakeSession([listing]))
 
-        result = listings.transition(ADMIN["id"], listing.id, action)
+        result = listings.transition(
+            ADMIN["id"],
+            listing.id,
+            action,
+            reason="Required moderation note." if action == "reject" else "",
+            reviewed_fields=_all_checklist_fields(),
+        )
 
         assert result["ok"] is True
         assert session.commits == 1

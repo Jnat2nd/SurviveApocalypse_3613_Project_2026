@@ -9,6 +9,15 @@
     </div>
   </div>
 
+  <form method="get" class="mb-3">
+    <label class="form-label" for="listing-status">Queue</label>
+    <select class="form-select" id="listing-status" name="status" onchange="this.form.submit()">
+      {% for value, label in [('pending_review', 'Pending review'), ('changes_requested', 'Changes requested'), ('approved', 'Approved'), ('rejected', 'Rejected'), ('', 'All statuses')] %}
+      <option value="{{ value }}" {% if status == value %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </form>
+
   <section class="card border-0 shadow-sm mb-4 listings-filter-panel">
     <div class="card-body p-4">
       <div class="mb-3">
@@ -53,7 +62,7 @@
           <div class="listing-manage-head">
             <div>
               <p class="page-kicker mb-1">Submission</p>
-              <h2>{{ listing.title | e }}</h2>
+              <h2><a href="{{ url_for('admin_listing_detail_view', listing_id=listing.id) }}">{{ listing.title | e }}</a></h2>
             </div>
             <span class="status-badge status-{{ listing.status | e }}">{{ listing.status | replace('_', ' ') | e }}</span>
           </div>
@@ -62,6 +71,9 @@
             <div class="meta-row"><span class="meta-label">Price</span><span class="meta-value">TT$ {{ listing.price | e }} / month</span></div>
             <div class="meta-row"><span class="meta-label">Landlord</span><span class="meta-value">{{ listing.landlord | e }}{% if listing.landlord_username %} ({{ listing.landlord_username | e }}){% endif %}</span></div>
             <div class="meta-row"><span class="meta-label">Status</span><span class="meta-value">{{ listing.status | replace('_', ' ') | title | e }}</span></div>
+          </div>
+          <div class="listing-actions mt-3">
+            <a class="btn btn-sm btn-primary" href="{{ url_for('admin_listing_detail_view', listing_id=listing.id) }}">Open review</a>
           </div>
         </div>
       </article>

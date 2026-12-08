@@ -1,9 +1,10 @@
 {% extends "base.html" %}
 
 {% block content %}
+{% set brand_endpoint = 'admin_home_view' if user.role == 'admin' else 'index_view' %}
 <div class="app-shell">
   <header class="app-topbar">
-    <a class="brand-wordmark" href="{{ url_for('index_view') }}">NestLink</a>
+    <a class="brand-wordmark" href="{{ url_for(brand_endpoint) }}">NestLink</a>
     {% if user.role == "admin" %}
       {% set home_url = url_for('admin_listings_view') ~ '?status=pending' %}
       {% set home_active = request.url.path == '/admin/listings' %}

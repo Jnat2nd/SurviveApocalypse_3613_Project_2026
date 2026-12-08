@@ -72,8 +72,19 @@
             {% if listing.security_deposit %}<div class="meta-row"><span class="meta-label">Deposit</span><span class="meta-value">TT$ {{ listing.security_deposit | e }}</span></div>{% endif %}
             <div class="meta-row"><span class="meta-label">Amenities</span><span class="meta-value">{{ listing.amenities | replace(',', ', ') | e if listing.amenities else 'None listed' }}</span></div>
           </div>
+          {% if listing.review_history %}
+          <div class="border-top pt-3 mt-3">
+            <h3 class="h6">Admin review history</h3>
+            <ul class="mb-0">
+              {% for entry in listing.review_history %}
+              <li>{{ entry.decision | replace('_', ' ') | title | e }}{% if entry.reason %}: {{ entry.reason | e }}{% endif %}</li>
+              {% endfor %}
+            </ul>
+          </div>
+          {% endif %}
           <div class="listing-actions mt-auto">
-            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('landlord_listing_edit_view', listing_id=listing.id) }}">Edit</a>
+            <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('landlord_listing_detail_view', listing_id=listing.id) }}">View details</a>
+            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('landlord_listing_edit_view', listing_id=listing.id) }}">{% if listing.status == 'changes_requested' %}Update and resubmit{% else %}Edit listing{% endif %}</a>
             <form method="post" action="{{ url_for('landlord_listing_delete_action', listing_id=listing.id) }}" onsubmit="return confirm('Delete this listing?');">
               <button class="btn btn-sm btn-outline-danger" type="submit">Delete</button>
             </form>
@@ -92,7 +103,7 @@
               <input type="hidden" name="action" value="resubmit">
               <button class="btn btn-sm btn-outline-secondary" type="submit">Resubmit for review</button>
             </form>
-            {% elif listing.status == 'pending' %}
+            {% elif listing.status in ['pending', 'pending_review'] %}
             <span class="text-body-secondary small">Awaiting admin review.</span>
             {% endif %}
           </div>

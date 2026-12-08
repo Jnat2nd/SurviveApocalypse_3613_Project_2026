@@ -1,8 +1,9 @@
-from fastapi import Request
-from fastapi.responses import HTMLResponse
+from fastapi import Request, status
+from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app.dependencies.auth import IsUserLoggedIn, get_current_user, is_admin
 from app.dependencies.session import SessionDep
+
 from . import router, templates
 
 
@@ -21,6 +22,10 @@ async def index_view(
             app_home = request.url_for("landlord_listings_view")
         else:
             app_home = request.url_for("student_listings_view")
+        return RedirectResponse(
+            url=app_home,
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
 
     return templates.TemplateResponse(
         request=request,
