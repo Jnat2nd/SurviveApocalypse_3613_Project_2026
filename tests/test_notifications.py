@@ -99,10 +99,10 @@ def test_admin_feedback_and_landlord_resubmission_create_notifications(
     assert admin_login.status_code == 303
     requested = api.client.post(
         f"/admin/listings/{listing['id']}/review",
-        data={
-            "decision": "request_changes",
-            "reason": "Please update the ownership document.",
-        },
+        data=api.review_form_data(
+            "request_changes",
+            reason="Please update the ownership document.",
+        ),
         follow_redirects=False,
     )
     assert requested.status_code == 303

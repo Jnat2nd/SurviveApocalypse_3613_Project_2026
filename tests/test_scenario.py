@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.seed import seed
+from app.services.listing_review import CHECKLIST_KEYS
 
 
 def setup_module() -> None:
@@ -127,7 +128,10 @@ def test_admin_filter_accepts_approved_and_legacy_verified():
 
     transition_response = client.post(
         f"/api/listings/{listing['id']}/transition",
-        json={"action": "verify"},
+        json={
+            "action": "verify",
+            "checklist": {key: "PASS" for key in CHECKLIST_KEYS},
+        },
         headers=_admin_headers(),
     )
     assert transition_response.status_code == 200

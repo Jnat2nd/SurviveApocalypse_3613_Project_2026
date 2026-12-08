@@ -5,7 +5,7 @@
   <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
     <div>
       <h1>Admin listings</h1>
-      <p class="text-body-secondary mb-0">Review submitted listings before publication.</p>
+      <p class="text-body-secondary mb-0">Open a listing to review its details and complete the verification checklist.</p>
     </div>
     <a class="btn btn-outline-secondary" href="{{ url_for('admin_home_view') }}">Back to admin</a>
   </div>
@@ -47,62 +47,17 @@
     {% for listing in listings %}
     <div class="col-12">
       <article class="card h-100">
-        <div class="card-body">
-          <h2 class="h5 card-title">{{ listing.title | e }}</h2>
-          {% if listing.description %}<p>{{ listing.description | e }}</p>{% endif %}
-          <p class="card-text mb-2"><strong>Area:</strong> {{ listing.area | e }}</p>
-          <p class="card-text mb-2"><strong>Address:</strong> {{ listing.address | e }}</p>
-          <p class="card-text mb-2"><strong>Property type:</strong> {{ listing.property_type | e }}</p>
-          <p class="card-text mb-2"><strong>Monthly price:</strong> {{ listing.price | e }}</p>
-          <p class="card-text mb-2"><strong>Security deposit:</strong> {{ listing.security_deposit | e }}</p>
-          <p class="card-text mb-2"><strong>Utilities included:</strong> {{ listing.utilities_included | e }}</p>
-          <p class="card-text mb-2"><strong>Amenities:</strong> {{ listing.amenities | e }}</p>
-          <p class="card-text mb-2"><strong>Photos:</strong>
-            {% if listing.photos %}
-              {% for photo in listing.photos.split(',') %}
-              <a href="{{ url_for('static', path='img/' ~ photo | urlencode) }}" target="_blank" rel="noopener">{{ photo | e }}</a>{% if not loop.last %}, {% endif %}
-              {% endfor %}
-            {% else %}None supplied{% endif %}
-          </p>
-          <p class="card-text mb-2"><strong>Ownership documents:</strong>
-            {% if listing.ownership_documents %}
-              {% for filename in listing.ownership_documents %}
-              <a href="{{ url_for('admin_ownership_document_view', listing_id=listing.id, filename=filename) }}">{{ loop.index }}. PDF</a>{% if not loop.last %}, {% endif %}
-              {% endfor %}
-            {% else %}<span class="text-danger">None supplied</span>{% endif %}
-          </p>
-          <p class="card-text mb-2">
-            <strong>Landlord:</strong>
-            {{ listing.landlord | e }}{% if listing.landlord_username %} ({{ listing.landlord_username | e }}){% endif %}
-          </p>
-          <p class="card-text mb-3"><strong>Status:</strong> {{ listing.status | replace('_', ' ') | title | e }}</p>
-          {% if listing.review_history %}
-          <div class="border-top pt-3 mb-3">
-            <h3 class="h6">Review history</h3>
-            <ol class="mb-0">
-              {% for entry in listing.review_history %}
-              <li>{{ entry.timestamp.strftime('%Y-%m-%d %H:%M UTC') }} — {{ entry.decision | replace('_', ' ') | title | e }} by {{ entry.admin_name | e }}{% if entry.reason %}: {{ entry.reason | e }}{% endif %}</li>
-              {% endfor %}
-            </ol>
+        <div class="card-body d-flex flex-wrap justify-content-between align-items-center gap-3">
+          <div>
+            <h2 class="h5 card-title mb-2">
+              <a href="{{ url_for('admin_listing_detail_view', listing_id=listing.id) }}">{{ listing.title | e }}</a>
+            </h2>
+            <p class="mb-1"><strong>Area:</strong> {{ listing.area | e }}</p>
+            <p class="mb-1"><strong>Monthly price:</strong> {{ listing.price | e }}</p>
+            <p class="mb-1"><strong>Landlord:</strong> {{ listing.landlord | e }}{% if listing.landlord_username %} ({{ listing.landlord_username | e }}){% endif %}</p>
+            <p class="mb-0"><strong>Status:</strong> {{ listing.status | replace('_', ' ') | title | e }}</p>
           </div>
-          {% endif %}
-          {% if listing.status == 'pending_review' %}
-          <form method="post" action="{{ url_for('admin_review_listing_action', listing_id=listing.id) }}" class="border-top pt-3">
-            <label class="form-label" for="reason-{{ listing.id }}">Decision reason</label>
-            <textarea class="form-control mb-2" id="reason-{{ listing.id }}" name="reason" rows="2" placeholder="Explain any requested changes or rejection."></textarea>
-            <div class="d-flex flex-wrap gap-2">
-              <button class="btn btn-success" name="decision" value="approve" type="submit" onclick="this.form.elements.reason.required = false">Approve and publish</button>
-              <button class="btn btn-warning" name="decision" value="request_changes" type="submit" onclick="this.form.elements.reason.required = true">Request changes</button>
-              <button class="btn btn-danger" name="decision" value="reject" type="submit" onclick="this.form.elements.reason.required = true">Reject</button>
-            </div>
-          </form>
-          {% elif listing.status == 'approved' %}
-          <form method="post" action="{{ url_for('admin_review_listing_action', listing_id=listing.id) }}" class="border-top pt-3">
-            <label class="form-label" for="reason-{{ listing.id }}">Reason for requesting changes</label>
-            <textarea class="form-control mb-2" id="reason-{{ listing.id }}" name="reason" rows="2" required></textarea>
-            <button class="btn btn-warning" name="decision" value="request_changes" type="submit">Request changes</button>
-          </form>
-          {% endif %}
+          <a class="btn btn-primary" href="{{ url_for('admin_listing_detail_view', listing_id=listing.id) }}">Open review</a>
         </div>
       </article>
     </div>

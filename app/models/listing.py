@@ -25,3 +25,4 @@ class Listing(SQLModel, table=True):
     flag_active: int = 0
     flag_rejected: int = 0
     created_at: str
+    last_verified_at: str | None = None

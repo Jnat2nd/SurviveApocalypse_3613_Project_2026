@@ -314,7 +314,7 @@ def test_edit_deletes_removed_stored_photos(client, engine, isolated_upload_dir)
 
 
 def test_landlord_can_correct_a_listing_requested_for_changes(
-    client, engine, isolated_upload_dir
+    client, engine, isolated_upload_dir, api
 ):
     _sign_in(client, "landlord2", "land-dev")
     submitted = client.post(
@@ -341,10 +341,10 @@ def test_landlord_can_correct_a_listing_requested_for_changes(
     _sign_in(client, "admin", "admin-dev")
     decision = client.post(
         f"/admin/listings/{listing.id}/review",
-        data={
-            "decision": "request_changes",
-            "reason": "Please correct the property address.",
-        },
+        data=api.review_form_data(
+            "request_changes",
+            reason="Please correct the property address.",
+        ),
         follow_redirects=False,
     )
     assert decision.status_code == 303

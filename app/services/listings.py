@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from typing import Any
 
@@ -21,6 +22,7 @@ from app.services.lifecycle import (
     normalize_status,
     visible_to_students,
 )
+from app.services.listing_review import ACTION_OUTCOMES, evaluate_checklist
 
 ALLOWED_AREAS = {"st_augustine", "mount_hope"}
 AREA_LABELS = {
@@ -329,6 +331,22 @@ def update_listing(
         listing = session.get(Listing, listing_id)
         if listing is None or listing.landlord_id != landlord_id:
             return {"ok": False, "code": "forbidden", "error": "listing does not belong to this landlord"}
+        previous_status = normalize_status(listing.status)
+        listing_changed = any(
+            (
+                listing.title != title,
+                listing.description != description,
+                listing.area != area,
+                listing.property_type != property_type,
+                listing.address != address,
+                listing.price != price,
+                listing.security_deposit != security_deposit,
+                listing.amenities != normalized,
+                listing.contact_phone != contact_phone,
+                listing.contact_email != contact_email,
+                listing.photos != photos,
+            )
+        )
         listing.title = title
         listing.description = description
         listing.area = area
@@ -340,6 +358,31 @@ def update_listing(
         listing.contact_phone = contact_phone
         listing.contact_email = contact_email
         listing.photos = photos
+        if listing_changed:
+            action = "landlord_edit"
+            if previous_status in {
+                "approved",
+                "active",
+                "inactive",
+                "changes_requested",
+                "rejected",
+            }:
+                pending_fields = fields_for_status("pending_review")
+                listing.status = pending_fields["status"]
+                listing.flag_pending = pending_fields["flag_pending"]
+                listing.flag_verified = pending_fields["flag_verified"]
+                listing.flag_active = pending_fields["flag_active"]
+                listing.flag_rejected = pending_fields["flag_rejected"]
+                if previous_status in {"changes_requested", "rejected"}:
+                    action = "resubmit"
+            _record_status_history(
+                session,
+                listing_id,
+                landlord_id,
+                action,
+                previous_status,
+                normalize_status(listing.status),
+            )
         session.add(listing)
         session.commit()
         session.refresh(listing)
@@ -364,6 +407,10 @@ def transition(
     listing_id: int,
     action: str,
     reason: str = "",
+    *,
+    checklist: dict[str, str] | None = None,
+    hard_fail_items: list[str] | None = None,
+    checklist_notes: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     actor = get_user(actor_id)
     if not actor:
@@ -403,6 +450,26 @@ def transition(
                 result = {**result, "code": "invalid_transition"}
             return result
 
+        review_checklist = None
+        if action in ACTION_OUTCOMES:
+            review_checklist = evaluate_checklist(
+                checklist,
+                hard_fail_items,
+                checklist_notes,
+            )
+            if not review_checklist.get("ok"):
+                return review_checklist
+            expected_outcome = ACTION_OUTCOMES[action]
+            if review_checklist["outcome"] != expected_outcome:
+                return {
+                    "ok": False,
+                    "code": "checklist_outcome_mismatch",
+                    "error": (
+                        "The checklist outcome is "
+                        f"{review_checklist['outcome']}; select the matching decision."
+                    ),
+                }
+
         updated = result["row"]
         previous_status = normalize_status(listing.status)
         next_status = normalize_status(updated["status"])
@@ -411,6 +478,8 @@ def transition(
         listing.flag_verified = updated["flag_verified"]
         listing.flag_active = updated["flag_active"]
         listing.flag_rejected = updated["flag_rejected"]
+        if action in {"verify", "approve"}:
+            listing.last_verified_at = _now()
         session.add(listing)
         if previous_status != next_status:
             _record_status_history(
@@ -435,6 +504,13 @@ def transition(
                     admin_id=actor_id,
                     decision=decision,
                     reason=reason,
+                    checklist_json=json.dumps(
+                        {
+                            "statuses": review_checklist["statuses"],
+                            "notes": review_checklist["notes"],
+                        },
+                        sort_keys=True,
+                    ),
                 )
             )
         session.commit()
@@ -471,12 +547,7 @@ def revise_and_resubmit(
             return {"ok": False, "code": "not_found", "error": "listing not found"}
         if listing.landlord_id != landlord_id:
             return {"ok": False, "code": "forbidden", "error": "owner only"}
-        if normalize_status(listing.status) != "changes_requested":
-            return {
-                "ok": False,
-                "code": "invalid_transition",
-                "error": "only listings with requested changes can be revised",
-            }
+        previous_status = normalize_status(listing.status)
 
         area = str(area or "").strip().lower()
         if area not in ALLOWED_AREAS:
@@ -527,27 +598,30 @@ def revise_and_resubmit(
                 dict.fromkeys([*existing_documents, *new_documents])
             )
 
-        result = apply_action(listing.model_dump(), "resubmit")
-        if not result.get("ok"):
-            return result
-        updated = result["row"]
-        previous_status = normalize_status(listing.status)
-        next_status = normalize_status(updated["status"])
-        listing.status = updated["status"]
-        listing.flag_pending = updated["flag_pending"]
-        listing.flag_verified = updated["flag_verified"]
-        listing.flag_active = updated["flag_active"]
-        listing.flag_rejected = updated["flag_rejected"]
+        if previous_status in {"changes_requested", "rejected"}:
+            result = apply_action(listing.model_dump(), "resubmit")
+            if not result.get("ok"):
+                return result
+            next_status = normalize_status(result["row"]["status"])
+            history_action = "resubmit"
+        else:
+            next_status = "pending_review"
+            history_action = "landlord_edit"
+        next_fields = fields_for_status(next_status)
+        listing.status = next_fields["status"]
+        listing.flag_pending = next_fields["flag_pending"]
+        listing.flag_verified = next_fields["flag_verified"]
+        listing.flag_active = next_fields["flag_active"]
+        listing.flag_rejected = next_fields["flag_rejected"]
         session.add(listing)
-        if previous_status != next_status:
-            _record_status_history(
-                session,
-                listing_id,
-                landlord_id,
-                "resubmit",
-                previous_status,
-                next_status,
-            )
+        _record_status_history(
+            session,
+            listing_id,
+            landlord_id,
+            history_action,
+            previous_status,
+            next_status,
+        )
         session.commit()
         session.refresh(listing)
         return {"ok": True, "listing": listing.model_dump()}

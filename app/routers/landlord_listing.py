@@ -21,6 +21,7 @@ from app.services.images import (
     InvalidImage,
     process_image,
 )
+from app.services.lifecycle import normalize_status
 from app.utilities.flash import flash
 
 from . import router, templates
@@ -244,6 +245,46 @@ async def landlord_listing_new_view(request: Request, db: SessionDep):
     return _render_form(request, user, dict(DEFAULT_VALUES))
 
 
+@router.get(
+    "/landlord/listings/{listing_id}",
+    response_class=HTMLResponse,
+    name="landlord_listing_detail_view",
+)
+async def landlord_listing_detail_view(
+    request: Request,
+    listing_id: int,
+    db: SessionDep,
+):
+    user, redirect = await _landlord_or_redirect(request, db)
+    if redirect is not None:
+        return redirect
+    result = listing_service.get_landlord_listing(user.id, listing_id)
+    if not result.get("ok"):
+        raise HTTPException(status_code=404, detail="listing not found")
+
+    listing = result["listing"]
+    listing["status"] = normalize_status(listing["status"])
+    listing["photos"] = [
+        name for name in listing.get("photos", "").split(",") if name
+    ]
+    listing["ownership_documents"] = [
+        name
+        for name in listing.get("ownership_documents", "").split(",")
+        if name
+    ]
+    listing["review_history"] = [
+        {
+            "decision": entry["decision"],
+            "reason": entry["reason"],
+            "timestamp": entry["timestamp"],
+        }
+        for entry in listing_service.review_history(listing_id)
+    ]
+    return templates.TemplateResponse(
+        request=request,
+        name="landlord_listing_detail.html",
+        context={"user": user, "listing": listing},
+    )
 @router.post(
     "/landlord/listings/new",
     response_class=HTMLResponse,
