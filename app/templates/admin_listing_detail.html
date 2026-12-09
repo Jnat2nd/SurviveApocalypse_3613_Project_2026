@@ -47,15 +47,6 @@
             {% endfor %}
           </div>
           {% else %}<p>None supplied.</p>{% endif %}
-
-          <h3 class="h6">Proof of ownership</h3>
-          {% if listing.ownership_documents %}
-          <ul>
-            {% for filename in listing.ownership_documents %}
-            <li><a href="{{ url_for('admin_ownership_document_view', listing_id=listing.id, filename=filename) }}">Open document {{ loop.index }}</a></li>
-            {% endfor %}
-          </ul>
-          {% else %}<p class="text-danger">None supplied.</p>{% endif %}
         </div>
       </article>
     </div>
@@ -69,7 +60,7 @@
           <div class="mb-3">
             {% for field in checklist_fields %}
             <div class="form-check border-bottom py-2" data-checklist-field="{{ field.key | e }}">
-              <input class="form-check-input" id="reviewed-{{ listing.id }}-{{ field.key }}" type="checkbox" name="reviewed_field_{{ field.key }}" value="{{ field.key | e }}">
+              <input class="form-check-input" id="reviewed-{{ listing.id }}-{{ field.key }}" type="checkbox" name="reviewed_field_{{ field.key }}" value="{{ field.key | e }}" {% if field.key in listing.reviewed_fields %}checked{% endif %}>
               <label class="form-check-label" for="reviewed-{{ listing.id }}-{{ field.key }}">{{ field.label | e }}</label>
             </div>
             {% endfor %}

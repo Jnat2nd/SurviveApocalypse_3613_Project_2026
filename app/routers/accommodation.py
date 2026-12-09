@@ -100,8 +100,6 @@ def login(body: LoginBody) -> dict[str, Any]:
 def submit(
     body: ListingBody,
     current_user: ApiUserDep,
-    *,
-    ownership_documents: str = "",
 ) -> dict[str, Any]:
     result = listings.submit_listing(
         current_user.id,
@@ -116,7 +114,6 @@ def submit(
         contact_phone=body.contact_phone,
         contact_email=body.contact_email,
         photos=body.photos,
-        ownership_documents=ownership_documents,
     )
     if not result.get("ok"):
         raise HTTPException(status_code=400, detail=result.get("error"))

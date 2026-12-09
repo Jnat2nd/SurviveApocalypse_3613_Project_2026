@@ -17,6 +17,9 @@
         <div class="card-body p-4 text-center">
           {{ user_avatar(profile_picture_url, profile_initials, "profile-avatar-large", profile_name) }}
           <h2 class="h4 mt-3 mb-1">{{ profile_name | e }}</h2>
+          {% if user.role in ["student", "landlord"] %}
+          <p class="profile-username mb-1">@{{ user.username | e }}</p>
+          {% endif %}
           <p class="profile-email mb-3">{{ user.email | e }}</p>
           <span class="profile-role-badge">{{ profile_role | e }}</span>
         </div>
@@ -38,6 +41,21 @@
                 <div class="form-text">Upload a JPG, PNG, or WebP image up to {{ profile_picture_max_mb }} MB. Photos are cropped to a square.</div>
               </div>
             </div>
+
+            {% if user.role in ["student", "landlord"] %}
+            <div class="mb-3">
+              <label class="form-label fw-semibold" for="profile-username">Username</label>
+              <input class="form-control" id="profile-username" name="username" type="text" value="{{ user.username | e }}" autocomplete="username" required>
+            </div>
+            {% endif %}
+
+            {% if user.role == "student" %}
+            <div class="mb-3">
+              <label class="form-label fw-semibold" for="profile-student-id">Student ID</label>
+              <input class="form-control" id="profile-student-id" name="student_id" type="text" value="{{ (user.student_id or '') | e }}" inputmode="numeric" pattern="[0-9]{9}" maxlength="9" autocomplete="off" aria-describedby="student-id-help">
+              <div class="form-text" id="student-id-help">Optional. Enter 9 digits to enable sign-in with your Student ID.</div>
+            </div>
+            {% endif %}
 
             <div class="mb-3">
               <label class="form-label fw-semibold" for="display-name">Display name</label>

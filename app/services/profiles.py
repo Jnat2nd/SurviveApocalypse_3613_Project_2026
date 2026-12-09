@@ -79,6 +79,8 @@ def update_profile(
     *,
     display_name: str,
     email: str,
+    username: str | None = None,
+    student_id: str | None = None,
     picture_data: bytes | None = None,
 ) -> User:
     normalized_name = " ".join((display_name or "").split())
@@ -88,6 +90,36 @@ def update_profile(
         raise ProfileError(
             f"Display name must be {DISPLAY_NAME_MAX_LENGTH} characters or fewer."
         )
+
+    normalized_username = user.username
+    if user.role in {"student", "landlord"}:
+        normalized_username = (username or "").strip()
+        if not normalized_username:
+            raise ProfileError("Username is required.")
+
+        existing_username = session.exec(
+            select(User).where(
+                func.lower(User.username) == normalized_username.lower()
+            )
+        ).one_or_none()
+        if existing_username is not None and existing_username.id != user.id:
+            raise ProfileError("That username is already in use.")
+
+    normalized_student_id = user.student_id
+    if user.role == "student" and student_id is not None:
+        normalized_student_id = student_id.strip() or None
+        if normalized_student_id and (
+            len(normalized_student_id) != 9
+            or not normalized_student_id.isascii()
+            or not normalized_student_id.isdigit()
+        ):
+            raise ProfileError("Student ID must contain exactly 9 digits.")
+        if normalized_student_id:
+            existing_student = session.exec(
+                select(User).where(User.student_id == normalized_student_id)
+            ).one_or_none()
+            if existing_student is not None and existing_student.id != user.id:
+                raise ProfileError("That Student ID is already in use.")
 
     normalized_email = (email or "").strip().lower()
     if len(normalized_email) > EMAIL_MAX_LENGTH:
@@ -115,6 +147,8 @@ def update_profile(
 
     user.display_name = normalized_name
     user.email = normalized_email
+    user.username = normalized_username
+    user.student_id = normalized_student_id
     if new_picture:
         user.profile_picture = new_picture
 

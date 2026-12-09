@@ -18,7 +18,6 @@ def test_checklist_covers_listing_submission_fields_in_form_order():
         "contact_phone",
         "contact_email",
         "photos",
-        "ownership_documents",
     ]
 
 

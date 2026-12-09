@@ -214,7 +214,6 @@ def submit_listing(
     property_type: str = "",
     address: str = "",
     security_deposit: int = 0,
-    ownership_documents: str = "",
 ) -> dict[str, Any]:
     user = get_user(landlord_id)
     if not user or user["role"] != "landlord":
@@ -248,7 +247,6 @@ def submit_listing(
             contact_phone=contact_phone,
             contact_email=contact_email,
             photos=photos,
-            ownership_documents=ownership_documents,
             **initial_fields,
             created_at=_now(),
         )
@@ -310,7 +308,6 @@ def update_listing(
     address: str = "",
     security_deposit: int = 0,
     photos: str = "",
-    ownership_documents: str | None = None,
 ) -> dict[str, Any]:
     ownership = get_landlord_listing(landlord_id, listing_id)
     if not ownership.get("ok"):
@@ -350,8 +347,6 @@ def update_listing(
                 listing.contact_phone != contact_phone,
                 listing.contact_email != contact_email,
                 listing.photos != photos,
-                ownership_documents is not None
-                and listing.ownership_documents != ownership_documents,
             )
         )
         listing.title = title
@@ -365,8 +360,6 @@ def update_listing(
         listing.contact_phone = contact_phone
         listing.contact_email = contact_email
         listing.photos = photos
-        if ownership_documents is not None:
-            listing.ownership_documents = ownership_documents
         if listing_changed:
             action = "landlord_edit"
             if previous_status in {
@@ -529,9 +522,7 @@ def revise_and_resubmit(
     contact_phone: str,
     contact_email: str,
     photos: str | None = None,
-    ownership_documents: str | None = None,
     remove_photos: list[str] | None = None,
-    remove_ownership_documents: list[str] | None = None,
 ) -> dict[str, Any]:
     landlord = get_user(landlord_id)
     if not landlord or landlord["role"] != "landlord":
@@ -581,18 +572,6 @@ def revise_and_resubmit(
             ]
             new_photos = [name for name in (photos or "").split(",") if name]
             listing.photos = ",".join(dict.fromkeys([*existing_photos, *new_photos]))
-        if ownership_documents is not None or remove_ownership_documents:
-            existing_documents = [
-                name
-                for name in listing.ownership_documents.split(",")
-                if name and name not in (remove_ownership_documents or [])
-            ]
-            new_documents = [
-                name for name in (ownership_documents or "").split(",") if name
-            ]
-            listing.ownership_documents = ",".join(
-                dict.fromkeys([*existing_documents, *new_documents])
-            )
 
         if previous_status in {"changes_requested", "rejected"}:
             result = apply_action(listing.model_dump(), "resubmit")

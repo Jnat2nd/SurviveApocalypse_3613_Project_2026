@@ -17,7 +17,6 @@ class Listing(SQLModel, table=True):
     contact_phone: str
     contact_email: str
     photos: str = ""
-    ownership_documents: str = ""
     # Canonical lifecycle label (often drifts from flags below).
     status: str
     flag_pending: int = 1
