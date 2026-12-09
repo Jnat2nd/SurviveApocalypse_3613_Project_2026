@@ -26,6 +26,22 @@ async def notification_preferences_view(
     )
 
 
+@router.get(
+    "/app/notifications/troubleshooting",
+    response_class=HTMLResponse,
+    name="notification_troubleshooting_view",
+)
+async def notification_troubleshooting_view(
+    request: Request,
+    user: NotificationUserDep,
+):
+    return templates.TemplateResponse(
+        request=request,
+        name="notification_troubleshooting.html",
+        context={"user": user},
+    )
+
+
 @router.get("/service-worker.js", include_in_schema=False)
 async def service_worker():
     return FileResponse(

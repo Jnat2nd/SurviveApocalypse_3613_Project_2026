@@ -1925,7 +1925,7 @@ table.cfg th {
 
 .chat-emoji-toggle {
   font-family: var(--brand-font-body);
-  font-size: 1.4rem;
+  font-size: 1.2rem;
   line-height: 1;
 }
 
@@ -1933,12 +1933,20 @@ table.cfg th {
   display: inline-flex;
   width: auto;
   min-height: 2rem;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
   gap: 0.35rem;
   padding: 0 0.5rem;
   color: var(--brand-muted);
   background: transparent;
+  border: 0;
   border-radius: 0.55rem;
+  cursor: pointer;
+  font: inherit;
   font-size: 0.68rem;
+  font-weight: 800;
+  transition: background 0.16s ease, transform 0.16s ease;
 }
 
 .chat-record-button svg {
@@ -2009,11 +2017,16 @@ table.cfg th {
   white-space: nowrap;
 }
 
+.chat-emoji-control {
+  position: relative;
+  flex: 0 0 auto;
+}
+
 .chat-emoji-picker {
   position: absolute;
-  z-index: 3;
-  right: 2rem;
-  bottom: 6rem;
+  z-index: 5;
+  bottom: calc(100% + 0.6rem);
+  left: 50%;
   display: grid;
   grid-template-columns: repeat(8, 2.4rem);
   gap: 0.2rem;
@@ -2022,6 +2035,7 @@ table.cfg th {
   border: 1px solid #e1e8e3;
   border-radius: 0.8rem;
   box-shadow: 0 10px 30px rgb(20 36 28 / 16%);
+  transform: translateX(-50%);
 }
 
 .chat-emoji-picker[hidden] {
@@ -2046,7 +2060,7 @@ table.cfg th {
   background: var(--brand-surface);
 }
 
-.chat-composer button {
+.chat-composer button:not(.chat-emoji):not(.chat-emoji-toggle):not(.chat-record-button) {
   display: inline-flex;
   min-height: 2.35rem;
   flex: 0 0 auto;
@@ -2065,9 +2079,43 @@ table.cfg th {
   transition: background 0.16s ease, transform 0.16s ease;
 }
 
-.chat-composer button:hover {
+.chat-composer button:not(.chat-emoji):not(.chat-emoji-toggle):not(.chat-record-button):hover {
   background: var(--brand-ink);
   transform: translateY(-1px);
+}
+
+.chat-composer .chat-emoji-toggle {
+  width: 2rem;
+  height: 2rem;
+  min-height: 0;
+  padding: 0;
+  color: var(--brand-muted);
+  background: transparent;
+  border: 0;
+  border-radius: 0.55rem;
+}
+
+.chat-composer .chat-emoji-toggle svg {
+  width: 1.2rem;
+  height: 1.2rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.7;
+}
+
+.chat-composer .chat-emoji-toggle:hover,
+.chat-composer .chat-emoji-toggle[aria-expanded="true"] {
+  color: var(--brand-sidebar);
+  background: var(--brand-surface);
+  transform: none;
+}
+
+.chat-composer .chat-record-button:not(.chat-record-stop):hover {
+  color: var(--brand-sidebar);
+  background: var(--brand-surface);
+  transform: none;
 }
 
 .chat-composer button svg {
@@ -2279,7 +2327,6 @@ table.cfg th {
 
 @media (max-width: 420px) {
   .chat-emoji-picker {
-    right: 0.5rem;
     grid-template-columns: repeat(6, 2.2rem);
   }
 

@@ -1,0 +1,53 @@
+{% extends "authenticated-base.html" %}
+
+{% block title %}Browser notification troubleshooting · NestLink{% endblock %}
+
+{% block subpage_content %}
+<section class="container py-4" style="max-width: 760px">
+  <a class="btn btn-link px-0" href="/app/notifications">Back to notification preferences</a>
+  <h1 class="h2">Browser notification troubleshooting</h1>
+  <p>
+    Below are steps to disable blockers and enable push notifications in common browsers.
+    First allow notifications for this website in your browser, then check your system-level notification permissions.
+  </p>
+
+  <section class="mb-4">
+    <h2 class="h4">Brave Browser (special step)</h2>
+    <p>Brave has an additional setting that must be enabled for push notifications to work:</p>
+    <ol>
+      <li>Open Brave settings.</li>
+      <li>Go to <strong>Privacy and security</strong>.</li>
+      <li>Find and enable <strong>Use Google services for push messaging</strong>.</li>
+      <li>Click the Shields lion icon beside the address bar and turn Shields off for this site.</li>
+    </ol>
+  </section>
+
+  <section class="mb-4">
+    <h2 class="h4">Chrome, Edge, and Firefox</h2>
+    <ol>
+      <li>Visit this website and click the icon to the left of the address bar, usually a lock or shield.</li>
+      <li>Find <strong>Notifications</strong> or <strong>Send notifications</strong>.</li>
+      <li>Change the setting to <strong>Allow</strong>.</li>
+      <li>Refresh the page for the change to take effect.</li>
+    </ol>
+  </section>
+
+  <section class="mb-4">
+    <h2 class="h4">Disable ad blockers and extensions</h2>
+    <p>If you use an ad-blocking extension, allow this site in that extension:</p>
+    <ol>
+      <li>Click the extensions icon in the top-right corner of your browser (usually a puzzle piece).</li>
+      <li>Find the ad-blocking extension and choose <strong>Pause on this site</strong> or <strong>Don't run on this domain</strong>.</li>
+    </ol>
+  </section>
+
+  <section class="mb-4">
+    <h2 class="h4">Check system-level permissions</h2>
+    <p>If browser permissions are correct but notifications still do not arrive, check your computer's settings:</p>
+    <ul>
+      <li><strong>Windows:</strong> Settings &gt; System &gt; Notifications. Make sure notifications are enabled for your browser.</li>
+      <li><strong>macOS:</strong> System Settings &gt; Notifications. Select your browser and allow notifications. Also check that Do Not Disturb or Focus mode is off.</li>
+    </ul>
+  </section>
+</section>
+{% endblock %}
