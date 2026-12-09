@@ -10,6 +10,7 @@ class UserBase(SQLModel):
     password: str
     role: str = ""
     display_name: Optional[str] = None
+    profile_picture: Optional[str] = None
     student_id: Optional[str] = None
     provisional: int = 0
 

@@ -1,0 +1,3 @@
+{% macro user_avatar(url, initials, class_name="conversation-avatar", alt="") -%}
+{% if url %}<span class="{{ class_name }} avatar-has-image"><img src="{{ url }}" alt="{{ alt | e }}" loading="lazy"></span>{% else %}<span class="{{ class_name }}" aria-hidden="true">{{ initials | e }}</span>{% endif %}
+{%- endmacro %}

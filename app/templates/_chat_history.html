@@ -1,3 +1,4 @@
+{% from "_user_avatar.html" import user_avatar %}
 <div class="chat-history" id="chat-history"
      data-updates-url="{{ url_for('message_thread_updates', conversation_id=conversation.id) }}"
      aria-live="polite">
@@ -8,7 +9,7 @@
            data-message-id="{{ message.id }}"
            {% if message.sender_id == user.id %}data-delete-url="{{ url_for('delete_message_action', conversation_id=conversation.id, message_id=message.id) }}"{% endif %}>
     {% if message.sender_id != user.id %}
-    <span class="conversation-avatar chat-message-avatar" aria-hidden="true">{{ conversation.other_user_label[:1] | upper | e }}</span>
+    {{ user_avatar(message.sender_avatar_url, message.sender_initials, "conversation-avatar chat-message-avatar", message.sender_label) }}
     {% endif %}
     <div class="chat-message-content">
       {% if message.sender_id != user.id %}
@@ -59,11 +60,14 @@
         {% endif %}
       </div>
     </div>
+    {% if message.sender_id == user.id %}
+    {{ user_avatar(message.sender_avatar_url, message.sender_initials, "conversation-avatar chat-message-avatar", message.sender_label) }}
+    {% endif %}
   </article>
   {% endfor %}
   {% else %}
   <div class="chat-empty-state">
-    <span class="chat-empty-avatar">{{ conversation.other_user_label[:1] | upper | e }}</span>
+    {{ user_avatar(conversation.other_user_avatar_url, conversation.other_user_initials, "chat-empty-avatar", conversation.other_user_label) }}
     <h3>Say hello to {{ conversation.other_user_label | e }}</h3>
     <p>Start the conversation about {% if conversation.listing_title %}{{ conversation.listing_title | e }}{% else %}your message{% endif %}.</p>
   </div>

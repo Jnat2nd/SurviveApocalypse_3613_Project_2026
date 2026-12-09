@@ -755,6 +755,12 @@ a {
 .app-topnav a:focus-visible, .app-topnav .app-nav-link:focus-visible { outline: 2px solid #bfe0ca; outline-offset: 2px; color: #fff; }
 .app-nav-link-muted { opacity: 0.9; }
 .app-topnav .app-user { color: #d7eadf; font-weight: 700; margin-left: 0.35rem; padding: 0.35rem 0.75rem; background: rgba(255,255,255,0.06); border-radius: 999px; font-size: 0.82rem; }
+.app-topnav .app-profile-link { margin-left: 0.35rem; padding: 0; border: 0; border-radius: 999px; line-height: 0; }
+.app-topnav .app-profile-link:hover,
+.app-topnav .app-profile-link.is-active { background: transparent; box-shadow: none; border-bottom-color: transparent; }
+.app-profile-avatar { display: inline-flex; width: 32px; height: 32px; max-width: 32px; max-height: 32px; flex: 0 0 32px; box-sizing: border-box; align-items: center; justify-content: center; overflow: hidden; color: #fff; background: linear-gradient(145deg, var(--brand-accent-2), var(--brand-sidebar)); border: 2px solid rgba(255,255,255,0.55); border-radius: 50%; box-shadow: 0 2px 8px rgb(0 0 0 / 22%); font-size: 0.72rem; font-weight: 800; letter-spacing: 0.02em; }
+.app-profile-avatar img { display: block; width: 100%; height: 100%; max-width: 100%; max-height: 100%; object-fit: cover; border-radius: inherit; }
+.app-topnav .app-profile-link:focus-visible { outline: 2px solid #bfe0ca; outline-offset: 3px; }
 .app-main { flex: 1; padding: clamp(1.5rem, 3.5vw, 2.75rem); max-width: 1120px; width: 100%; margin: 0 auto; animation: hero-rise 0.45s ease-out both; }
 
 .app-main h1 {
@@ -1390,18 +1396,38 @@ table.cfg th {
 
 .conversation-avatar {
   display: inline-flex;
-  width: 2.7rem;
-  height: 2.7rem;
-  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  max-width: 40px;
+  max-height: 40px;
+  flex: 0 0 40px;
+  box-sizing: border-box;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
   color: #fff;
   background: linear-gradient(145deg, var(--brand-accent-2), var(--brand-sidebar));
   border: 2px solid #fff;
-  border-radius: 0.9rem;
+  border-radius: 50%;
   box-shadow: 0 3px 9px rgb(26 51 40 / 18%);
-  font-size: 0.9rem;
+  font-size: 0.8rem;
   font-weight: 800;
+}
+
+.avatar-has-image {
+  padding: 0;
+  overflow: hidden;
+  background: var(--brand-surface);
+}
+
+.avatar-has-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
 }
 
 .conversation-summary {
@@ -1536,10 +1562,13 @@ table.cfg th {
 }
 
 .chat-avatar {
-  width: 3rem;
-  height: 3rem;
-  border-radius: 1rem;
-  font-size: 1rem;
+  width: 40px;
+  height: 40px;
+  max-width: 40px;
+  max-height: 40px;
+  flex-basis: 40px;
+  border-radius: 50%;
+  font-size: 0.8rem;
 }
 
 .chat-person h2 {
@@ -1667,11 +1696,14 @@ table.cfg th {
 }
 
 .chat-message-avatar {
-  width: 2rem;
-  height: 2rem;
+  width: 40px;
+  height: 40px;
+  max-width: 40px;
+  max-height: 40px;
+  flex-basis: 40px;
   margin-bottom: 1.1rem;
-  border-radius: 0.65rem;
-  font-size: 0.68rem;
+  border-radius: 50%;
+  font-size: 0.8rem;
 }
 
 .chat-message-content {
@@ -2057,16 +2089,22 @@ table.cfg th {
 
 .chat-empty-avatar {
   display: inline-flex;
-  width: 4.5rem;
-  height: 4.5rem;
+  width: 40px;
+  height: 40px;
+  max-width: 40px;
+  max-height: 40px;
+  flex: 0 0 40px;
+  box-sizing: border-box;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
   color: #fff;
   background: linear-gradient(145deg, var(--brand-accent-2), var(--brand-sidebar));
-  border-radius: 1.4rem;
-  box-shadow: 0 10px 24px rgb(26 51 40 / 20%);
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 3px 9px rgb(26 51 40 / 18%);
   font-family: var(--brand-font-display);
-  font-size: 1.5rem;
+  font-size: 0.8rem;
   font-weight: 800;
 }
 
@@ -2369,6 +2407,44 @@ table.cfg th {
 .app-main .table th { color: #41544d; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 700; padding: 0.9rem 0.85rem; background: #f3f8f5; }
 .app-main .table td { padding: 0.95rem 0.85rem; vertical-align: middle; color: #2f3f39; }
 .app-main .table tbody tr:hover { background: #eef5f1; }
+.profile-summary-card {
+  overflow: hidden;
+  background: linear-gradient(180deg, #f4faf6 0%, var(--brand-card-bg) 55%);
+}
+.profile-avatar-large,
+.profile-avatar-preview {
+  display: inline-flex;
+  width: 96px;
+  height: 96px;
+  max-width: 120px;
+  max-height: 120px;
+  aspect-ratio: 1 / 1;
+  flex: 0 0 96px;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  color: #fff;
+  background: linear-gradient(145deg, var(--brand-accent-2), var(--brand-sidebar));
+  border: 2px solid #d7e6de;
+  border-radius: 50%;
+  box-shadow: 0 6px 18px rgb(20 36 28 / 14%);
+  font-family: var(--brand-font-display);
+  font-weight: 800;
+}
+.profile-summary-card .profile-avatar-large { display: flex; margin-inline: auto; }
+.profile-avatar-large { font-size: 1.6rem; }
+.profile-avatar-preview { font-size: 1.1rem; }
+.profile-avatar-large img,
+.profile-avatar-preview img { display: block; width: 100%; height: 100%; max-width: 100%; max-height: 100%; object-fit: cover; border-radius: 50%; }
+.profile-email { color: var(--brand-muted); font-size: 0.92rem; overflow-wrap: anywhere; }
+.profile-role-badge { display: inline-flex; align-items: center; padding: 0.35rem 0.8rem; color: #294437; background: #e5f1e9; border: 1px solid #c9dfd0; border-radius: 999px; font-size: 0.78rem; font-weight: 800; letter-spacing: 0.03em; text-transform: uppercase; }
+.profile-photo-row { display: flex; align-items: center; gap: 1.15rem; padding: 1rem; background: #f5faf7; border: 1px solid #dce9e1; border-radius: 0.9rem; }
+.profile-page .form-control[readonly] { color: var(--brand-muted); background: #f2f5f3; }
+@media (max-width: 575.98px) {
+  .profile-photo-row { flex-direction: column; align-items: flex-start; }
+}
+
 @media (max-width: 767.98px) {
   .page-header { margin-bottom: 1.5rem; padding-bottom: 1rem; }
   .dashboard-grid { grid-template-columns: 1fr; gap: 1rem; }
