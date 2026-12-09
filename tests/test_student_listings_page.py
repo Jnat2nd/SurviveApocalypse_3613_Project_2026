@@ -108,7 +108,12 @@ def test_student_listing_detail_shows_full_listing_and_gallery(client, engine):
     assert "landlord@example.com" in response.text
     assert "555-0100" in response.text
     assert "listing-gallery--large" in response.text
-    assert "No photos available for Verified Active Flat" in response.text
+    for photo in (
+        "verified-active-flat-01.webp",
+        "verified-active-flat-02.webp",
+        "verified-active-flat-03.webp",
+    ):
+        assert f"/static/img/listings/seeded/{photo}" in response.text
 
 
 def test_student_cannot_open_non_active_listing_details(client, engine):

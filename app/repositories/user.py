@@ -46,8 +46,27 @@ class UserRepository:
             select(User).where(func.lower(User.email) == email.strip().lower())
         ).one_or_none()
 
+    def get_by_student_id(self, student_id: str) -> Optional[User]:
+        normalized_student_id = student_id.strip()
+        if (
+            len(normalized_student_id) != 9
+            or not normalized_student_id.isascii()
+            or not normalized_student_id.isdigit()
+        ):
+            return None
+        return self.db.exec(
+            select(User).where(
+                User.student_id == normalized_student_id,
+                User.role == "student",
+            )
+        ).one_or_none()
+
     def get_by_login(self, identifier: str) -> Optional[User]:
-        return self.get_by_username(identifier) or self.get_by_email(identifier)
+        return (
+            self.get_by_username(identifier)
+            or self.get_by_email(identifier)
+            or self.get_by_student_id(identifier)
+        )
 
     def get_by_id(self, user_id: int) -> Optional[User]:
         return self.db.get(User, user_id)

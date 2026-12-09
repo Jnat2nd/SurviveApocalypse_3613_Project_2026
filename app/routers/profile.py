@@ -41,6 +41,8 @@ async def profile_update_action(
     db: SessionDep,
     display_name: str = Form(...),
     email: str = Form(...),
+    username: str | None = Form(default=None),
+    student_id: str | None = Form(default=None),
     profile_picture: UploadFile | None = File(default=None),
     avatar: UploadFile | None = File(default=None),
 ):
@@ -63,6 +65,8 @@ async def profile_update_action(
             user,
             display_name=display_name,
             email=email,
+            username=username,
+            student_id=student_id,
             picture_data=picture_data,
         )
     except profiles.ProfileError as exc:

@@ -10,7 +10,6 @@
     { "key": "amenities", "label": "Amenities" },
     { "key": "contact_phone", "label": "Contact phone" },
     { "key": "contact_email", "label": "Contact email" },
-    { "key": "photos", "label": "Images" },
-    { "key": "ownership_documents", "label": "Proof of ownership" }
+    { "key": "photos", "label": "Images" }
   ]
 }

@@ -1,4 +1,5 @@
 import logging
+import re
 import threading
 import time
 from contextlib import contextmanager
@@ -8,6 +9,7 @@ from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
 from sqlmodel import Session, SQLModel, create_engine
 
 from app.config import get_settings
+from app.services import storage
 
 logger = logging.getLogger(__name__)
 
@@ -42,9 +44,12 @@ _LISTING_COLUMN_DEFINITIONS = {
     "property_type": "VARCHAR NOT NULL DEFAULT ''",
     "address": "VARCHAR NOT NULL DEFAULT ''",
     "security_deposit": "INTEGER NOT NULL DEFAULT 0",
-    "ownership_documents": "VARCHAR NOT NULL DEFAULT ''",
     "last_verified_at": "VARCHAR",
 }
+
+_OWNERSHIP_DOCUMENT_KEY_PATTERN = re.compile(
+    r"^ownership-documents/\d+/[0-9a-f]{32}\.pdf$"
+)
 
 _REVIEW_DECISION_COLUMN_DEFINITIONS = {
     "checklist_json": "TEXT NOT NULL DEFAULT '{}'",
@@ -97,9 +102,46 @@ def _remove_obsolete_listing_columns() -> None:
     if table_name not in inspect(engine).get_table_names():
         return
     existing = {column["name"] for column in inspect(engine).get_columns(table_name)}
-    if "utilities_included" in existing:
+    if "ownership_documents" in existing:
+        with engine.connect() as connection:
+            document_rows = connection.execute(
+                text(
+                    "SELECT ownership_documents FROM listing "
+                    "WHERE ownership_documents IS NOT NULL "
+                    "AND ownership_documents != ''"
+                )
+            ).scalars()
+            document_keys = {
+                key.strip()
+                for value in document_rows
+                for key in value.split(",")
+                if key.strip()
+            }
+
+        invalid_keys = [
+            key
+            for key in document_keys
+            if not _OWNERSHIP_DOCUMENT_KEY_PATTERN.fullmatch(key)
+        ]
+        if invalid_keys:
+            raise RuntimeError(
+                "Cannot safely remove ownership document files with unexpected "
+                "storage keys."
+            )
+
+        if document_keys:
+            private_storage = storage.get_private_storage()
+            for key in document_keys:
+                private_storage.delete(key)
+
+    obsolete_columns = {"utilities_included", "ownership_documents"} & existing
+    for column in obsolete_columns:
         with engine.begin() as connection:
-            connection.execute(text("ALTER TABLE listing DROP COLUMN utilities_included"))
+            connection.execute(
+                text(f'ALTER TABLE "{table_name}" DROP COLUMN "{column}"')
+            )
+
+
 def _add_missing_review_decision_columns() -> None:
     from app.models.review_decision import ReviewDecision
 

@@ -1,4 +1,5 @@
 import json
+from typing import Any
 
 from fastapi import BackgroundTasks, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -96,9 +97,6 @@ async def admin_listing_detail_view(
     landlord = user_repo.get_by_id(listing.landlord_id)
     detail = listing.model_dump()
     detail["status"] = normalize_status(listing.status)
-    detail["ownership_documents"] = [
-        name for name in listing.ownership_documents.split(",") if name
-    ]
     detail["photos"] = [
         {"name": name, "url": listing_photo_url(request, name)}
         for name in listing.photos.split(",")
@@ -114,6 +112,24 @@ async def admin_listing_detail_view(
             reviewer.display_name or reviewer.username if reviewer else "Unknown"
         )
 
+    detail["reviewed_fields"] = []
+    if detail["status"] == "approved":
+        saved_approval = next(
+            (
+                decision
+                for decision in reversed(detail["review_history"])
+                if decision["decision"] == "approved"
+                and decision["reviewed_fields"] is not None
+            ),
+            None,
+        )
+        if saved_approval:
+            detail["reviewed_fields"] = saved_approval["reviewed_fields"]
+        else:
+            detail["reviewed_fields"] = _submission_fields_with_values(
+                detail, listing_review.CHECKLIST_FIELDS
+            )
+
     return templates.TemplateResponse(
         request=request,
         name="admin_listing_detail.html",
@@ -124,6 +140,23 @@ async def admin_listing_detail_view(
             "checklist_fields": listing_review.CHECKLIST_FIELDS,
         },
     )
+
+
+def _submission_fields_with_values(
+    listing: dict[str, Any], checklist_fields: list[dict[str, str]]
+) -> list[str]:
+    def has_value(value: object) -> bool:
+        if isinstance(value, str):
+            return bool(value.strip())
+        if isinstance(value, (list, tuple)):
+            return bool(value)
+        return value is not None
+
+    return [
+        field["key"]
+        for field in checklist_fields
+        if has_value(listing.get(field["key"]))
+    ]
 
 
 @router.post("/admin/listings/{listing_id}/review")

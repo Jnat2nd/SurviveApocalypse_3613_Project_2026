@@ -17,6 +17,7 @@ from app.models.user import User
 from app.repositories.user import UserRepository
 from app.schemas.user import RegularUserCreate, UserUpdate
 from app.seed import seed
+from app.services.lifecycle import visible_to_students
 from app.services import listing_review
 from app.services.auth_service import AuthService
 from app.services.user_service import UserService
@@ -503,6 +504,8 @@ class TestListingEndpoints:
         assert detail.status_code == 200
         assert "Preview of submission" in detail.text
         assert "List of submission fields" in detail.text
+        assert "Proof of ownership" not in detail.text
+        assert "ownership_documents" not in detail.text
         for field in listing_review.CHECKLIST_FIELDS:
             assert f'data-checklist-field="{field["key"]}"' in detail.text
             assert f'name="reviewed_field_{field["key"]}"' in detail.text
@@ -514,6 +517,39 @@ class TestListingEndpoints:
         )
         assert incomplete.status_code == 303
         assert api.status(listing["id"]) == "pending_review"
+
+    def test_approved_seeded_listing_checks_fields_with_submission_values(self, api):
+        listing = api.admin_listing("Garden Flat", "approved")
+        login = api.client.post(
+            "/login",
+            data={"username": "admin", "password": "admin-dev"},
+            follow_redirects=False,
+        )
+        assert login.status_code == 303
+
+        detail = api.client.get(f"/admin/listings/{listing['id']}")
+        assert detail.status_code == 200
+        expected_checked = {
+            "title",
+            "description",
+            "area",
+            "address",
+            "price",
+            "security_deposit",
+            "amenities",
+            "contact_phone",
+            "contact_email",
+            "photos",
+        }
+        for field in listing_review.CHECKLIST_FIELDS:
+            input_markup = next(
+                line
+                for line in detail.text.splitlines()
+                if f'name="reviewed_field_{field["key"]}"' in line
+            )
+            assert (" checked" in input_markup) == (
+                field["key"] in expected_checked
+            )
 
     def test_approval_requires_all_fields_but_other_decisions_can_be_partial(
         self, api, persistence_session
@@ -602,6 +638,14 @@ class TestListingEndpoints:
         assert 'name="decision" value="request_changes"' in detail.text
         assert 'name="decision" value="approve"' not in detail.text
         assert 'name="decision" value="reject"' not in detail.text
+        assert all(
+            " checked" in next(
+                line
+                for line in detail.text.splitlines()
+                if f'name="reviewed_field_{field["key"]}"' in line
+            )
+            for field in listing_review.CHECKLIST_FIELDS
+        )
 
         rejected = api.transition(
             listing["id"],
@@ -1002,7 +1046,7 @@ class TestPersistenceThroughApi:
             listing["id"],
             "request_changes",
             admin,
-            reason="Please provide proof of ownership.",
+            reason="Please provide the missing listing details.",
         )
         assert response.status_code == 200
         assert response.json()["listing"]["status"] == "changes_requested"
@@ -1013,7 +1057,7 @@ class TestPersistenceThroughApi:
             select(ReviewDecision).where(ReviewDecision.listing_id == listing["id"])
         ).one()
         assert decision.decision == "changes_requested"
-        assert decision.reason == "Please provide proof of ownership."
+        assert decision.reason == "Please provide the missing listing details."
 
         assert api.transition(
             listing["id"], "resubmit", api.headers_for("landlord")
@@ -1097,7 +1141,7 @@ class TestPersistenceThroughApi:
 
 
 class TestDatabaseServices:
-    def test_existing_listing_table_is_migrated_for_ownership_documents(
+    def test_existing_listing_table_migration_does_not_add_ownership_documents(
         self, monkeypatch
     ):
         legacy_engine = create_engine("sqlite://")
@@ -1110,8 +1154,49 @@ class TestDatabaseServices:
         columns = {
             column["name"] for column in inspect(legacy_engine).get_columns("listing")
         }
-        assert "ownership_documents" in columns
+        assert "ownership_documents" not in columns
         assert "last_verified_at" in columns
+
+    def test_obsolete_ownership_documents_column_deletes_files_before_dropping(
+        self, monkeypatch
+    ):
+        legacy_engine = create_engine("sqlite://")
+        key = "ownership-documents/12/0123456789abcdef0123456789abcdef.pdf"
+        with legacy_engine.begin() as connection:
+            connection.execute(
+                text(
+                    "CREATE TABLE listing "
+                    "(id INTEGER PRIMARY KEY, ownership_documents VARCHAR)"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO listing (id, ownership_documents) "
+                    "VALUES (1, :key)"
+                ),
+                {"key": key},
+            )
+
+        deleted_keys = []
+
+        class FakePrivateStorage:
+            def delete(self, stored_key):
+                deleted_keys.append(stored_key)
+
+        monkeypatch.setattr(database_module, "engine", legacy_engine)
+        monkeypatch.setattr(
+            database_module.storage,
+            "get_private_storage",
+            lambda: FakePrivateStorage(),
+        )
+
+        database_module._remove_obsolete_listing_columns()
+
+        columns = {
+            column["name"] for column in inspect(legacy_engine).get_columns("listing")
+        }
+        assert "ownership_documents" not in columns
+        assert deleted_keys == [key]
 
     def test_existing_review_decision_table_is_migrated_for_checklist_json(
         self, monkeypatch
@@ -1220,3 +1305,268 @@ class TestDatabaseServices:
 
         assert len(seeded_session.exec(select(User)).all()) == user_count
         assert len(seeded_session.exec(select(Listing)).all()) == listing_count
+
+    def test_seeded_students_and_landlords_have_unique_profile_pictures(
+        self, seeded_session
+    ):
+        users = seeded_session.exec(select(User)).all()
+        seeded_people = [
+            user for user in users if user.role in {"student", "landlord"}
+        ]
+        pictures = [user.profile_picture for user in seeded_people]
+
+        assert len(seeded_people) == 35
+        assert all(
+            picture and picture.startswith("avatars/seeded/")
+            for picture in pictures
+        )
+        assert len(set(pictures)) == 35
+        admin = next(user for user in users if user.role == "admin")
+        assert admin.profile_picture is None
+
+    def test_seed_backfills_missing_profile_pictures_without_overwriting_custom_ones(
+        self, seeded_session
+    ):
+        student = seeded_session.exec(
+            select(User).where(User.username == "student")
+        ).one()
+        landlord = seeded_session.exec(
+            select(User).where(User.username == "landlord")
+        ).one()
+        student.profile_picture = None
+        landlord.profile_picture = "avatars/custom.webp"
+        seeded_session.add(student)
+        seeded_session.add(landlord)
+        seeded_session.commit()
+
+        seed(reset=False)
+        seeded_session.expire_all()
+
+        assert student.profile_picture == "avatars/seeded/student.webp"
+        assert landlord.profile_picture == "avatars/custom.webp"
+
+    def test_visible_seeded_listings_have_accommodation_photos(self, seeded_session):
+        listings = seeded_session.exec(select(Listing)).all()
+        visible_seeded_listings = [
+            listing
+            for listing in listings
+            if visible_to_students({"status": listing.status})
+        ]
+        pending_seeded_listings = [
+            listing
+            for listing in listings
+            if listing.status in {"pending", "pending_review"}
+        ]
+        pending_listings_with_photos = [
+            listing for listing in pending_seeded_listings if listing.photos
+        ]
+        seeded_photo_listings = [
+            *visible_seeded_listings,
+            *pending_listings_with_photos,
+        ]
+        seeded_photo_keys = [
+            photo
+            for listing in seeded_photo_listings
+            for photo in listing.photos.split(",")
+        ]
+
+        assert visible_seeded_listings
+        assert all(
+            len(listing.photos.split(",")) == 3
+            and all(
+                photo.startswith("listings/seeded/")
+                for photo in listing.photos.split(",")
+            )
+            for listing in visible_seeded_listings
+        )
+        assert {
+            listing.title for listing in pending_listings_with_photos
+        } == {
+            "Mount Hope Studio",
+            "Riverside Basement Suite",
+            "Westfield Attic Room",
+        }
+        assert all(
+            len(listing.photos.split(",")) == 3
+            and all(
+                photo.startswith("listings/seeded/")
+                for photo in listing.photos.split(",")
+            )
+            for listing in pending_listings_with_photos
+        )
+        assert len(seeded_photo_keys) == len(set(seeded_photo_keys))
+        pending_titles_with_photos = {
+            listing.title for listing in pending_listings_with_photos
+        }
+        assert all(
+            "listings/seeded/" not in listing.photos
+            for listing in listings
+            if not visible_to_students({"status": listing.status})
+            and listing.title not in pending_titles_with_photos
+        )
+
+    def test_seeded_active_approved_and_inactive_listings_have_unique_fake_addresses(
+        self, seeded_session
+    ):
+        addressable_listings = seeded_session.exec(
+            select(Listing).where(
+                Listing.status.in_({"active", "approved", "inactive"})
+            )
+        ).all()
+        addresses = [listing.address for listing in addressable_listings]
+
+        assert len(addressable_listings) == 20
+        assert all(address.strip() for address in addresses)
+        assert len(addresses) == len(set(addresses))
+        assert all(
+            any(marker in address for marker in ("Example", "Sample", "Demo", "Placeholder"))
+            for address in addresses
+        )
+
+    def test_seed_backfills_missing_addresses_without_overwriting_custom_ones(
+        self, seeded_session
+    ):
+        missing_address = seeded_session.exec(
+            select(Listing).where(Listing.title == "Verified Active Flat")
+        ).one()
+        custom_address = seeded_session.exec(
+            select(Listing).where(Listing.title == "Garden Flat")
+        ).one()
+        missing_address.address = ""
+        custom_address.address = "44 Custom Road, St. Augustine"
+        seeded_session.add(missing_address)
+        seeded_session.add(custom_address)
+        seeded_session.commit()
+
+        seed(reset=False)
+        seeded_session.expire_all()
+
+        assert missing_address.address == "101 Example Palm Way, St. Augustine"
+        assert custom_address.address == "44 Custom Road, St. Augustine"
+
+    def test_seeded_active_approved_and_inactive_listings_have_unique_descriptions(
+        self, seeded_session
+    ):
+        addressable_listings = seeded_session.exec(
+            select(Listing).where(
+                Listing.status.in_({"active", "approved", "inactive"})
+            )
+        ).all()
+        descriptions = [listing.description for listing in addressable_listings]
+
+        assert len(addressable_listings) == 20
+        assert all(description.strip() for description in descriptions)
+        assert len(descriptions) == len(set(descriptions))
+
+    def test_seed_backfills_missing_descriptions_without_overwriting_custom_ones(
+        self, seeded_session
+    ):
+        missing_description = seeded_session.exec(
+            select(Listing).where(Listing.title == "Verified Active Flat")
+        ).one()
+        custom_description = seeded_session.exec(
+            select(Listing).where(Listing.title == "Garden Flat")
+        ).one()
+        missing_description.description = ""
+        custom_description.description = "Custom listing description."
+        seeded_session.add(missing_description)
+        seeded_session.add(custom_description)
+        seeded_session.commit()
+
+        seed(reset=False)
+        seeded_session.expire_all()
+
+        assert missing_description.description.startswith("A student-friendly")
+        assert custom_description.description == "Custom listing description."
+
+    def test_half_of_pending_seeded_listings_have_unique_addresses_and_descriptions(
+        self, seeded_session
+    ):
+        pending_listings = seeded_session.exec(
+            select(Listing).where(
+                Listing.status.in_({"pending", "pending_review"})
+            )
+        ).all()
+        pending_with_details = [
+            listing
+            for listing in pending_listings
+            if listing.address or listing.description
+        ]
+        expected_titles = {
+            "Mount Hope Studio",
+            "Riverside Basement Suite",
+            "Westfield Attic Room",
+        }
+
+        assert len(pending_listings) == 6
+        assert {listing.title for listing in pending_with_details} == expected_titles
+        assert all(
+            listing.address.strip() and listing.description.strip()
+            for listing in pending_with_details
+        )
+        assert len({listing.address for listing in pending_with_details}) == 3
+        assert len({listing.description for listing in pending_with_details}) == 3
+        assert all(
+            not listing.address and not listing.description
+            for listing in pending_listings
+            if listing.title not in expected_titles
+        )
+
+        selected_listing = next(
+            listing
+            for listing in pending_listings
+            if listing.title == "Mount Hope Studio"
+        )
+        selected_listing.address = ""
+        selected_listing.description = ""
+        seeded_session.add(selected_listing)
+        seeded_session.commit()
+        seed(reset=False)
+        seeded_session.expire_all()
+
+        assert selected_listing.address == "121 Example Tamarind Place, Mount Hope"
+        assert selected_listing.description.startswith("A Mount Hope studio")
+
+    def test_seed_backfills_photos_for_selected_pending_listings(
+        self, seeded_session
+    ):
+        listing = seeded_session.exec(
+            select(Listing).where(Listing.title == "Mount Hope Studio")
+        ).one()
+        listing.photos = ""
+        seeded_session.add(listing)
+        seeded_session.commit()
+
+        seed(reset=False)
+        seeded_session.expire_all()
+
+        assert listing.photos.split(",") == [
+            "listings/seeded/mount-hope-studio-01.webp",
+            "listings/seeded/mount-hope-studio-02.webp",
+            "listings/seeded/mount-hope-studio-03.webp",
+        ]
+
+    def test_seed_backfills_visible_listing_photos_and_preserves_custom_ones(
+        self, seeded_session
+    ):
+        listing = seeded_session.exec(
+            select(Listing).where(Listing.title == "Verified Active Flat")
+        ).one()
+        listing.photos = "listings/12/custom.webp"
+        seeded_session.add(listing)
+        seeded_session.commit()
+
+        seed(reset=False)
+        seeded_session.expire_all()
+
+        expected_photos = [
+            "listings/12/custom.webp",
+            "listings/seeded/verified-active-flat-01.webp",
+            "listings/seeded/verified-active-flat-02.webp",
+            "listings/seeded/verified-active-flat-03.webp",
+        ]
+        assert listing.photos.split(",") == expected_photos
+
+        seed(reset=False)
+        seeded_session.expire_all()
+        assert listing.photos.split(",") == expected_photos
