@@ -17,7 +17,7 @@ from app.database import engine
 from app.models.conversation import Conversation, ConversationMessage
 from app.models.listing import Listing
 from app.models.user import User
-from app.services import storage
+from app.services import profiles, storage
 from app.services.housing_auth import is_eligible_student
 from app.services.lifecycle import messageable
 
@@ -138,13 +138,21 @@ def _valid_attachment_content(suffix: str, content: bytes) -> bool:
     return False
 
 
-def _attachment_data(message: ConversationMessage) -> dict[str, Any]:
+def _attachment_data(
+    message: ConversationMessage,
+    sender: User | None = None,
+) -> dict[str, Any]:
     data = message.model_dump(exclude={"attachment_path"})
     data["attachment_url"] = (
         f"/app/messages/attachments/{message.id}"
         if message.attachment_path
         else None
     )
+    if sender is not None:
+        label = _user_label(sender)
+        data["sender_label"] = label
+        data["sender_initials"] = profiles.initials(label)
+        data["sender_avatar_url"] = profiles.avatar_url(sender.profile_picture)
     return data
 
 
@@ -479,6 +487,11 @@ def list_conversations(user_id: int) -> list[dict[str, Any]]:
                     "other_user_id": other.id,
                     "other_user_label": _user_label(other),
                     "other_user_role": other.role,
+                    "other_user_initials": profiles.initials(_user_label(other)),
+                    "other_user_avatar_url": profiles.avatar_url(
+                        other.profile_picture
+                    ),
+                    "other_user_profile_picture": other.profile_picture,
                     "created_at": conversation.created_at,
                     "last_message": last_message.body if last_message else "",
                     "last_message_attachment": bool(
@@ -540,6 +553,11 @@ def get_conversation(user_id: int, conversation_id: int) -> dict[str, Any] | Non
             if conversation.listing_id is not None
             else None
         )
+        viewer = session.get(User, user_id)
+        message_rows = []
+        for message in messages:
+            sender = viewer if message.sender_id == user_id else other
+            message_rows.append(_attachment_data(message, sender))
         return {
             "id": conversation.id,
             "listing_id": conversation.listing_id,
@@ -547,8 +565,11 @@ def get_conversation(user_id: int, conversation_id: int) -> dict[str, Any] | Non
             "other_user_id": other.id,
             "other_user_label": _user_label(other),
             "other_user_role": other.role,
+            "other_user_initials": profiles.initials(_user_label(other)),
+            "other_user_avatar_url": profiles.avatar_url(other.profile_picture),
+            "other_user_profile_picture": other.profile_picture,
             "created_at": conversation.created_at,
-            "messages": [_attachment_data(message) for message in messages],
+            "messages": message_rows,
         }
 
 
