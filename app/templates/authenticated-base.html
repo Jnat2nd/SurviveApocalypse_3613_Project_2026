@@ -26,7 +26,18 @@
       <a class="app-nav-link {{ 'is-active' if request.url.path == '/landlord/listings/new' }}" href="{{ url_for('landlord_listing_new_view') }}"{% if request.url.path == '/landlord/listings/new' %} aria-current="page"{% endif %}>New listing</a>
       {% endif %}
       <a class="app-nav-link app-nav-link-muted" href="{{ url_for('logout') }}" data-signout>Sign out</a>
-      <span class="app-user" title="Signed in">{{ user.username }}</span>
+      <a class="app-profile-link {{ 'is-active' if request.url.path == '/app/profile' }}"
+         href="{{ url_for('profile_view') }}"
+         title="Profile"
+         aria-label="Profile for {{ user_label(user) | e }}"
+         {% if request.url.path == '/app/profile' %}aria-current="page"{% endif %}>
+        {% if user.profile_picture %}
+        <span class="app-profile-avatar avatar-has-image"><img src="{{ avatar_url(user.profile_picture) }}" alt=""></span>
+        {% else %}
+        <span class="app-profile-avatar" aria-hidden="true">{{ user_initials(user_label(user)) }}</span>
+        {% endif %}
+        <span class="visually-hidden">Profile</span>
+      </a>
     </nav>
   </header>
   <main class="app-main {% if request.url.path.startswith('/app/messages') %}app-main-messages{% endif %}">

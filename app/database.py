@@ -33,6 +33,10 @@ engine = create_engine(
 )
 
 
+_USER_COLUMN_DEFINITIONS = {
+    "profile_picture": "VARCHAR",
+}
+
 _LISTING_COLUMN_DEFINITIONS = {
     "description": "VARCHAR NOT NULL DEFAULT ''",
     "property_type": "VARCHAR NOT NULL DEFAULT ''",
@@ -61,6 +65,22 @@ _CONVERSATION_COLUMN_DEFINITIONS = {
     "participant_two_deleted_at": "VARCHAR",
 }
 
+
+
+def _add_missing_user_columns() -> None:
+    from app.models.user import User
+
+    table_name = User.__tablename__
+    if table_name not in inspect(engine).get_table_names():
+        return
+    existing = {column["name"] for column in inspect(engine).get_columns(table_name)}
+    for name, definition in _USER_COLUMN_DEFINITIONS.items():
+        if name in existing:
+            continue
+        with engine.begin() as connection:
+            connection.execute(
+                text(f'ALTER TABLE "{table_name}" ADD COLUMN "{name}" {definition}')
+            )
 
 
 def _add_missing_listing_columns() -> None:
@@ -140,6 +160,7 @@ def create_db_and_tables() -> None:
     import app.models  # noqa: F401
 
     SQLModel.metadata.create_all(engine)
+    _add_missing_user_columns()
     _add_missing_listing_columns()
     _remove_obsolete_listing_columns()
     _add_missing_review_decision_columns()
