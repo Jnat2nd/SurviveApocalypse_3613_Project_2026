@@ -61,6 +61,8 @@ def test_student_and_landlord_exchange_listing_messages(api):
     api.client.cookies.set("access_token", student_login.json()["access_token"])
     chat_page = api.client.get(f"/app/messages/{conversation_id}")
     assert chat_page.status_code == 200
+    assert chat_page.text.count('id="chat-history"') == 1
+    assert chat_page.text.count('id="chat-live-status"') == 1
     assert "messages-page" in chat_page.text
     assert "conversation-search" in chat_page.text
     assert "chat-composer" in chat_page.text
@@ -76,6 +78,8 @@ def test_student_and_landlord_exchange_listing_messages(api):
         )
     )
     messages = student_view.json()["conversation"]["messages"]
+    for message in messages:
+        assert chat_page.text.count(f'data-message-id="{message["id"]}"') == 1
     assert [message["body"] for message in messages] == [
         "Is the room available?",
         "Yes, it is available.",

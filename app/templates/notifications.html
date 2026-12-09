@@ -22,9 +22,12 @@
     <p id="preference-status" role="status" aria-live="polite"></p>
   </form>
 
-  <div class="d-flex gap-2 align-items-center mb-5">
-    <button class="btn btn-primary" id="push-toggle" type="button">Enable browser push</button>
-    <span id="push-status" role="status" aria-live="polite"></span>
+  <div class="mb-5">
+    <div class="d-flex gap-2 align-items-center mb-2">
+      <button class="btn btn-primary" id="push-toggle" type="button">Enable browser push</button>
+      <span id="push-status" role="status" aria-live="polite"></span>
+    </div>
+    <a href="{{ url_for('notification_troubleshooting_view') }}">Troubleshoot browser push notifications</a>
   </div>
 
   {% if user.role != "admin" %}

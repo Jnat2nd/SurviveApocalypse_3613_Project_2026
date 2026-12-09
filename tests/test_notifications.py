@@ -333,6 +333,28 @@ def test_authenticated_pages_load_the_onesignal_sdk(api, monkeypatch):
     assert f'OneSignal.login("{user_id}")' in page.text
 
 
+def test_notification_troubleshooting_page_is_linked_and_contains_steps(api):
+    login = api.login("student@example.com", "stud-dev")
+    api.client.cookies.set("access_token", login.json()["access_token"])
+
+    preferences = api.client.get("/app/notifications")
+    assert preferences.status_code == 200
+    assert 'href="http://testserver/app/notifications/troubleshooting"' in preferences.text
+
+    page = api.client.get("/app/notifications/troubleshooting")
+    assert page.status_code == 200
+    for instruction in (
+        "Use Google services for push messaging",
+        "turn Shields off for this site",
+        "Chrome, Edge, and Firefox",
+        "Change the setting to <strong>Allow</strong>",
+        "Pause on this site",
+        "Windows:",
+        "macOS:",
+    ):
+        assert instruction in page.text
+
+
 def test_onesignal_sdk_is_not_loaded_without_an_app_id(api, monkeypatch):
     from app.routers import template_env
 
