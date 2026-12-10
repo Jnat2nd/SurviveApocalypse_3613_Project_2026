@@ -62,6 +62,11 @@ class ListingUpdateBody(BaseModel):
     contact_email: str | None = None
     photos: str | None = None
 
+    @field_validator("contact_phone")
+    @classmethod
+    def normalize_contact_phone(cls, value: str | None) -> str | None:
+        return value if value is None else normalize_phone(value)
+
 
 class TransitionBody(BaseModel):
     action: str = Field(
