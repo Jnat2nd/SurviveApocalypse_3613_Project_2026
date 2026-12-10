@@ -25,6 +25,7 @@ from app.services.images import (
 )
 from app.services.lifecycle import normalize_status
 from app.utilities.flash import flash
+from app.utilities.phone import normalize_phone
 
 from . import router, templates
 
@@ -91,7 +92,7 @@ def _read_form(form: FormData) -> dict[str, Any]:
     return values
 
 
-def _validate(values: dict[str, Any]) -> tuple[dict[str, str], int, int]:
+def _validate(values: dict[str, Any]) -> tuple[dict[str, str], int, int, str]:
     errors: dict[str, str] = {}
     required_messages = {
         "title": "Title is required.",
@@ -119,20 +120,28 @@ def _validate(values: dict[str, Any]) -> tuple[dict[str, str], int, int]:
         errors["price"] = "Monthly rent is required."
 
     deposit = 0
-    if values["security_deposit"]:
+    if not values["security_deposit"]:
+        errors["security_deposit"] = "Security deposit is required."
+    else:
         try:
             deposit = int(values["security_deposit"])
         except ValueError:
             errors["security_deposit"] = "Enter a whole number for the security deposit."
-        else:
-            if deposit < 0:
-                errors["security_deposit"] = "Security deposit cannot be negative."
+        if deposit < 0:
+            errors["security_deposit"] = "Security deposit cannot be negative."
 
     email = values["contact_email"]
     if email and not EMAIL_PATTERN.fullmatch(email):
         errors["contact_email"] = "Enter a valid email address."
 
-    return errors, price, deposit
+    phone = values["contact_phone"]
+    if phone:
+        try:
+            phone = normalize_phone(phone)
+        except ValueError as exc:
+            errors["contact_phone"] = str(exc)
+
+    return errors, price, deposit, phone
 
 
 async def _read_images(
@@ -222,6 +231,8 @@ def _render_form(
             for name in listing.photos.split(",")
             if name and name not in removed
         ]
+    if listing_id is None and listing is not None:
+        listing_id = listing.id
     return templates.TemplateResponse(
         request=request,
         name="landlord_listing_form.html",
@@ -339,7 +350,7 @@ async def _process_listing_form(
 
     form = await request.form()
     values = _read_form(form)
-    errors, price, deposit = _validate(values)
+    errors, price, deposit, phone = _validate(values)
     remove_photos = form.getlist("remove_photos")
 
     uploads = [item for item in form.getlist("photos") if isinstance(item, UploadFile)]
@@ -367,7 +378,7 @@ async def _process_listing_form(
             price=price,
             security_deposit=deposit,
             amenities=",".join(values["amenities"]),
-            contact_phone=values["contact_phone"],
+            contact_phone=phone,
             contact_email=values["contact_email"],
             photos="",
         )
@@ -402,7 +413,7 @@ async def _process_listing_form(
                 for amenity in values["amenities"]
                 if amenity in VALID_AMENITIES
             ),
-            contact_phone=values["contact_phone"],
+            contact_phone=phone,
             contact_email=values["contact_email"],
             photos=",".join(saved_images),
         )
@@ -486,7 +497,13 @@ async def landlord_listing_edit_view(
         raise HTTPException(status_code=404, detail="listing not found")
     if listing.landlord_id != user.id:
         raise HTTPException(status_code=404, detail="listing not found")
-    return _render_form(request, user, _listing_values(listing), listing=listing)
+    return _render_form(
+        request,
+        user,
+        _listing_values(listing),
+        listing=listing,
+        listing_id=listing.id,
+    )
 
 
 @router.post(
@@ -521,7 +538,7 @@ async def landlord_listing_edit_action(
             if name in existing_photo_names
         )
     )
-    errors, price, deposit = _validate(values)
+    errors, price, deposit, phone = _validate(values)
     uploads = [item for item in form.getlist("photos") if isinstance(item, UploadFile)]
     prepared_images, upload_errors = await _read_images(uploads)
     errors.update(upload_errors)
@@ -555,7 +572,7 @@ async def landlord_listing_edit_action(
             price=price,
             security_deposit=deposit,
             amenities=values["amenities"],
-            contact_phone=values["contact_phone"],
+            contact_phone=phone,
             contact_email=values["contact_email"],
             photos=photos,
         )

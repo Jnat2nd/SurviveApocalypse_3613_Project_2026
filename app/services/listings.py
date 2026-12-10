@@ -6,9 +6,11 @@ import json
 from datetime import datetime, timezone
 from typing import Any
 
+from sqlalchemy import delete
 from sqlmodel import Session, select
 
 from app.database import engine
+from app.models.conversation import Conversation, ConversationMessage
 from app.models.listing import Listing
 from app.models.listing_status_history import ListingStatusHistory
 from app.models.message import Message
@@ -316,6 +318,8 @@ def update_listing(
         return {"ok": False, "code": "invalid_area", "error": "invalid area"}
     if price <= 0:
         return {"ok": False, "code": "invalid_price", "error": "price must be positive"}
+    if security_deposit is None or security_deposit == "":
+        return {"ok": False, "code": "missing_security_deposit", "error": "security deposit is required"}
     if security_deposit < 0:
         return {"ok": False, "code": "invalid_deposit", "error": "security deposit cannot be negative"}
     amenity_names = amenities if isinstance(amenities, list) else _parse_amenities(amenities)
@@ -399,6 +403,27 @@ def delete_listing(landlord_id: int, listing_id: int) -> dict[str, Any]:
         listing = session.get(Listing, listing_id)
         if listing is None or listing.landlord_id != landlord_id:
             return {"ok": False, "code": "forbidden", "error": "listing does not belong to this landlord"}
+        conversation_ids = session.exec(
+            select(Conversation.id).where(Conversation.listing_id == listing_id)
+        ).all()
+        if conversation_ids:
+            session.execute(
+                delete(ConversationMessage).where(
+                    ConversationMessage.conversation_id.in_(conversation_ids)
+                )
+            )
+            session.execute(
+                delete(Conversation).where(Conversation.id.in_(conversation_ids))
+            )
+        session.execute(
+            delete(ReviewDecision).where(ReviewDecision.listing_id == listing_id)
+        )
+        session.execute(
+            delete(ListingStatusHistory).where(
+                ListingStatusHistory.listing_id == listing_id
+            )
+        )
+        session.execute(delete(Message).where(Message.listing_id == listing_id))
         session.delete(listing)
         session.commit()
         return {"ok": True, "listing_id": listing_id}

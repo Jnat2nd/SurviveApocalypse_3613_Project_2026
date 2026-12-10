@@ -80,10 +80,10 @@
                 </div>
               </div>
               <div class="col-md-6">
-                <label class="form-label" for="security_deposit">Security Deposit <span class="text-body-secondary">(optional)</span></label>
+                <label class="form-label" for="security_deposit">Security Deposit <span class="text-danger">*</span></label>
                 <div class="input-group has-validation">
                   <span class="input-group-text">$</span>
-                  <input class="form-control{% if errors.get('security_deposit') %} is-invalid{% endif %}" type="number" id="security_deposit" name="security_deposit" min="0" step="1" value="{{ values.security_deposit | e }}" placeholder="500">
+                  <input class="form-control{% if errors.get('security_deposit') %} is-invalid{% endif %}" type="number" id="security_deposit" name="security_deposit" min="0" step="1" required aria-required="true" value="{{ values.security_deposit | e }}" placeholder="500">
                   {{ field_error('security_deposit') }}
                 </div>
               </div>
@@ -134,7 +134,7 @@
                 <label class="form-label" for="contact_phone">Contact Phone <span class="text-danger">*</span></label>
                 <div class="input-group">
                   <span class="input-group-text" aria-hidden="true">+</span>
-                  <input class="form-control{% if errors.get('contact_phone') %} is-invalid{% endif %}" type="tel" id="contact_phone" name="contact_phone" value="{{ values.contact_phone | e }}" pattern="^(?:[0-9\s.\-()]){7,20}$" inputmode="tel" title="Enter the number without +, e.g. 1 (555) 555-0199." placeholder="1 (555) 555-0199" required>
+                  <input class="form-control{% if errors.get('contact_phone') %} is-invalid{% endif %}" type="tel" id="contact_phone" name="contact_phone" value="{{ values.contact_phone | e }}" pattern="^\+?(?:[0-9\s.\-()]){7,20}$" inputmode="tel" title="Enter the number with or without +, e.g. +1 (555) 555-0199." placeholder="1 (555) 555-0199" required>
                 </div>
                 {{ field_error('contact_phone') }}
               </div>
@@ -210,8 +210,8 @@
 
     </div>
 
-    <div class="d-flex flex-wrap align-items-center gap-3 mt-4">
-      <button class="btn btn-primary btn-lg" id="submit-listing" type="submit">{% if listing_id %}Save changes and submit for review{% else %}Submit Listing{% endif %}</button>
+    <div class="d-flex flex-wrap align-items-center gap-3 mt-4 listing-form-actions">
+      <button class="btn btn-primary" id="submit-listing" type="submit">{% if listing_id %}Save changes and submit for review{% else %}Submit Listing{% endif %}</button>
       <a class="btn btn-outline-secondary" href="{{ url_for('landlord_listings_view') }}">Cancel</a>
       <div id="form-status" class="alert alert-info mb-0 d-none" role="status" aria-live="polite">Submitting your listing...</div>
     </div>
@@ -403,6 +403,7 @@
     ['area', 'Area or location is required.'],
     ['address', 'Address is required.'],
     ['price', 'Monthly rent is required.'],
+    ['security_deposit', 'Security deposit is required.'],
     ['contact_phone', 'Contact phone is required.'],
     ['contact_email', 'Contact email is required.']
   ];
@@ -487,6 +488,14 @@
       }
     }
 
+    const deposit = form.elements['security_deposit'];
+    if (deposit.value.trim() && Number(deposit.value) < 0) {
+      setError('security_deposit', 'Security deposit cannot be negative.');
+      if (!firstInvalid) {
+        firstInvalid = deposit;
+      }
+    }
+
     const email = form.elements['contact_email'];
     const emailPattern = /^(?!.*\.\.)[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
     if (email.value.trim() && !emailPattern.test(email.value.trim())) {
@@ -498,8 +507,9 @@
 
     const phone = form.elements['contact_phone'];
     const phoneValue = phone.value.trim();
-    const phonePattern = /^(?:[0-9\s.\-()]){7,20}$/;
-    const normalizedPhone = '+' + phoneValue.replace(/[\s().-]/g, '');
+    const phonePattern = /^\+?(?:[0-9\s.\-()]){7,20}$/;
+    const strippedPhone = phoneValue.replace(/[\s().-]/g, '');
+    const normalizedPhone = strippedPhone.startsWith('+') ? strippedPhone : '+' + strippedPhone;
     if (phoneValue && (
       !phonePattern.test(phoneValue) ||
       !/^\+[1-9]\d{6,14}$/.test(normalizedPhone)

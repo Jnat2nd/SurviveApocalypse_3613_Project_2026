@@ -2449,6 +2449,7 @@ table.cfg th {
 .form-card { border-radius: 1rem; overflow: hidden; }
 .listing-form-page .card-body { padding: 1.5rem; }
 .listing-form-page .row.g-4 { --bs-gutter-y: 1.5rem; }
+.listing-form-page .listing-form-actions .btn { width: auto; max-width: 100%; }
 /* Management list/table-friendly polish */
 .app-main .table { --bs-table-bg: transparent; --bs-table-striped-bg: #f6faf8; --bs-table-hover-bg: #eef5f1; border-color: #dfe8e4; }
 .app-main .table th { color: #41544d; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 700; padding: 0.9rem 0.85rem; background: #f3f8f5; }
