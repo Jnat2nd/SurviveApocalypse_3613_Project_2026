@@ -161,6 +161,7 @@ def test_submission_without_utilities_field_defaults_to_no(client, engine):
         created = session.exec(
             select(Listing).where(Listing.title == "Garden Studio")
         ).one()
+    assert created.status == "pending_review"
 
 
 @pytest.mark.parametrize(
@@ -427,38 +428,17 @@ def test_form_submission_reuses_shared_listing_submitter(monkeypatch, client, is
 
 
 @pytest.mark.parametrize(
-    ("filename", "content_type"),
-    [("evil.gif", "image/gif"), ("note.png", "text/plain")],
-)
-def test_unsupported_image_types_are_rejected(
-    client,
-    isolated_upload_dir,
-    filename,
-    content_type,
-):
-    _sign_in(client)
-
-    response = client.post(
-        "/landlord/listings/new",
-        data=VALID_FORM,
-        files=[_upload(filename, b"invalid", content_type)],
-    )
-
-    assert response.status_code == 422
-    assert "Only JPG, JPEG, PNG, and WebP images are allowed." in response.text
-    assert _stored_files(isolated_upload_dir) == []
-
-
-@pytest.mark.parametrize(
     ("filename", "content", "content_type"),
     [
+        ("evil.gif", b"invalid", "image/gif"),
+        ("note.png", b"invalid", "text/plain"),
         # A real image of an unsupported format, renamed to look like a JPEG.
         ("photo.jpg", _image_bytes("GIF"), "image/jpeg"),
         # Not an image at all, but with a trusted-looking name and type.
         ("photo.png", b"<script>alert(1)</script>", "image/png"),
     ],
 )
-def test_file_contents_not_filename_decide_what_is_accepted(
+def test_invalid_image_uploads_are_rejected_regardless_of_name_or_type(
     client,
     isolated_upload_dir,
     filename,

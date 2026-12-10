@@ -520,25 +520,34 @@ def test_landlords_cannot_start_conversations_and_admin_can(api):
     assert student_view.status_code == 200
 
 
-def test_student_listing_page_can_start_a_thread(api):
+def test_listing_page_and_card_can_open_the_listing_chat_room(api):
     listing = _active_listing(api)
     login = api.login("student@example.com", "stud-dev")
     api.client.cookies.set("access_token", login.json()["access_token"])
+    start_url = f"/app/messages/listings/{listing['id']}/start"
 
     detail = api.client.get(f"/app/listings/{listing['id']}")
     assert detail.status_code == 200
     assert "Message landlord" not in detail.text
     assert "listing-message" not in detail.text
     assert ">Message</button>" in detail.text
-    assert f"/app/messages/listings/{listing['id']}/start" in detail.text
+    assert start_url in detail.text
 
-    chat_room = api.client.post(
-        f"/app/messages/listings/{listing['id']}/start",
-        follow_redirects=True,
-    )
+    listings_page = api.client.get("/app/listings")
+    assert listings_page.status_code == 200
+    assert "Message" in listings_page.text
+    assert start_url in listings_page.text
+
+    chat_room = api.client.post(start_url, follow_redirects=True)
     assert chat_room.status_code == 200
     assert listing["title"] in chat_room.text
     assert "Write a message" in chat_room.text
+    assert "Say hello to" in chat_room.text
+
+    reopened = api.client.post(start_url, follow_redirects=True)
+    assert reopened.status_code == 200
+    inbox = api.client.get("/api/conversations", headers=api.headers_for("student"))
+    assert len(inbox.json()["conversations"]) == 1
 
     thread_page = api.client.post(
         "/app/messages/start",
@@ -547,34 +556,6 @@ def test_student_listing_page_can_start_a_thread(api):
     assert thread_page.status_code == 200
     assert "Could I view the room?" in thread_page.text
     assert "Messages" in thread_page.text
-
-
-def test_listing_card_message_button_opens_listing_chat_room(api):
-    listing = _active_listing(api)
-    login = api.login("student@example.com", "stud-dev")
-    api.client.cookies.set("access_token", login.json()["access_token"])
-
-    listings_page = api.client.get("/app/listings")
-    assert listings_page.status_code == 200
-    assert "Message" in listings_page.text
-    assert f"/app/messages/listings/{listing['id']}/start" in listings_page.text
-
-    chat_room = api.client.post(
-        f"/app/messages/listings/{listing['id']}/start",
-        follow_redirects=True,
-    )
-    assert chat_room.status_code == 200
-    assert listing["title"] in chat_room.text
-    assert "Write a message" in chat_room.text
-    assert "Say hello to" in chat_room.text
-
-    reopened = api.client.post(
-        f"/app/messages/listings/{listing['id']}/start",
-        follow_redirects=True,
-    )
-    assert reopened.status_code == 200
-    inbox = api.client.get("/api/conversations", headers=api.headers_for("student"))
-    assert len(inbox.json()["conversations"]) == 1
 
 
 def test_admin_inbox_can_start_a_private_thread(api):

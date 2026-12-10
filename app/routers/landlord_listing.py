@@ -351,7 +351,7 @@ async def _process_listing_form(
             user,
             values,
             errors=errors,
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             listing_id=listing_id,
             existing_photos=existing_photos,
             removed_photos=remove_photos,
@@ -380,7 +380,7 @@ async def _process_listing_form(
             user,
             values,
             errors=errors,
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             listing_id=listing_id,
             existing_photos=existing_photos,
         )
@@ -533,7 +533,7 @@ async def landlord_listing_edit_action(
             errors=errors,
             listing=listing,
             removed_photos=removed_photos,
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         )
 
     saved_images: list[str] = []

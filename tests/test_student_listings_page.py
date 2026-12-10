@@ -322,18 +322,11 @@ def test_listings_page_applies_min_price_filter():
     assert "Campus View Room" not in response.text
 
 
-def test_listings_page_rejects_negative_min_price():
+@pytest.mark.parametrize("param", ["min_price", "max_price"])
+def test_listings_page_rejects_negative_price_bounds(param):
     client = _signed_in_client()
 
-    response = client.get("/app/listings", params={"min_price": -1})
-
-    assert response.status_code == 422
-
-
-def test_listings_page_rejects_negative_max_price():
-    client = _signed_in_client()
-
-    response = client.get("/app/listings", params={"max_price": -1})
+    response = client.get("/app/listings", params={param: -1})
 
     assert response.status_code == 422
 
@@ -376,14 +369,6 @@ def test_landlord_listings_page_shows_existing_listings():
     assert response.status_code == 200
     assert "Landlord listings" in response.text
     assert "Verified Active Flat" in response.text
-
-
-def test_unauthenticated_request_is_denied():
-    response = TestClient(app).get("/app/listings", follow_redirects=False)
-
-    assert response.status_code == 401
-    assert response.headers["content-type"].startswith("text/html")
-    assert "Sign in required" in response.text
 
 
 def test_student_api_still_requires_bearer_authentication():

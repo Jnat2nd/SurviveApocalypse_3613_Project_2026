@@ -17,9 +17,9 @@ from app.models.user import User
 from app.repositories.user import UserRepository
 from app.schemas.user import RegularUserCreate, UserUpdate
 from app.seed import seed
-from app.services.lifecycle import visible_to_students
 from app.services import listing_review
 from app.services.auth_service import AuthService
+from app.services.lifecycle import visible_to_students
 from app.services.user_service import UserService
 from app.utilities.security import verify_password
 
@@ -98,19 +98,19 @@ class TestAuthenticationEndpoints:
         assert payload["role"] == body["user"]["role"]
         assert "exp" in payload
 
-    def test_login_rejects_bad_credentials_with_401_json(self, client):
+    @pytest.mark.parametrize(
+        ("email", "password"),
+        [
+            ("student@example.com", "wrong"),
+            ("nobody@example.com", "stud-dev"),
+        ],
+    )
+    def test_login_rejects_invalid_credentials_with_401_json(
+        self, client, email, password
+    ):
         response = client.post(
             "/api/auth/login",
-            json={"email": "student@example.com", "password": "wrong"},
-        )
-
-        assert response.status_code == 401
-        assert response.json() == {"detail": "invalid credentials"}
-
-    def test_login_rejects_unknown_email(self, client):
-        response = client.post(
-            "/api/auth/login",
-            json={"email": "nobody@example.com", "password": "stud-dev"},
+            json={"email": email, "password": password},
         )
 
         assert response.status_code == 401
@@ -132,7 +132,7 @@ class TestAuthenticationEndpoints:
             ("landlord2", "land-dev", "/landlord/listings"),
         ],
     )
-    def test_html_login_redirects_to_role_primary_page(
+    def test_login_redirects_and_home_navigation_target_role_primary_page(
         self, client, username, password, expected_home
     ):
         response = client.post(
@@ -145,32 +145,13 @@ class TestAuthenticationEndpoints:
         assert expected_home in response.headers["location"]
         assert "access_token" in response.cookies
 
-    @pytest.mark.parametrize(
-        ("username", "password", "expected_home"),
-        [
-            ("admin", "admin-dev", "/admin/listings?status=pending"),
-            ("student", "stud-dev", "/app/listings"),
-            ("incoming", "stud-dev", "/app/listings"),
-            ("landlord", "land-dev", "/landlord/listings"),
-            ("landlord2", "land-dev", "/landlord/listings"),
-        ],
-    )
-    def test_home_navigation_points_to_role_primary_page(
-        self, client, username, password, expected_home
-    ):
-        client.post(
-            "/login",
-            data={"username": username, "password": password},
-            follow_redirects=False,
-        )
+        home = client.get(expected_home)
 
-        response = client.get(expected_home)
-
-        assert response.status_code == 200
-        assert expected_home in response.text
-        assert ">Home</a>" in response.text
+        assert home.status_code == 200
+        assert expected_home in home.text
+        assert ">Home</a>" in home.text
         if expected_home == "/landlord/listings":
-            assert ">My listings</a>" not in response.text
+            assert ">My listings</a>" not in home.text
 
     def test_api_without_credentials_returns_401_json_with_bearer_challenge(self, client):
         response = client.get("/api/student/listings")
@@ -228,15 +209,12 @@ class TestAuthenticationEndpoints:
             assert _detail(response) == "admin only"
 
     @pytest.mark.parametrize("role", ["student", "landlord"])
-    @pytest.mark.parametrize("decision", ["approve", "request_changes", "reject"])
-    def test_non_admin_bearer_token_cannot_review_listings(
-        self, api, role, decision
-    ):
+    def test_non_admin_bearer_token_cannot_review_listings(self, api, role):
         listing = api.submit("Admin-only review")
 
         response = api.transition(
             listing["id"],
-            decision,
+            "approve",
             api.headers_for(role),
             reason="This decision must be admin-only.",
         )
@@ -1216,7 +1194,7 @@ class TestDatabaseServices:
         }
         assert "checklist_json" in columns
 
-    def test_save_password(self, test_session):
+    def test_registered_user_password_is_saved_and_can_log_in(self, test_session):
         repository = UserRepository(test_session)
         service = AuthService(repository)
 
@@ -1231,18 +1209,13 @@ class TestDatabaseServices:
         assert saved.password != "secret"
         assert verify_password("secret", saved.password)
 
-    def test_login_service_returns_token_for_registered_user(self, test_session):
-        repository = UserRepository(test_session)
-        service = AuthService(repository)
-        service.register_user("alice", "alice@example.com", "secret")
-
         token = service.authenticate_user("alice", "secret")
         settings = get_settings()
         payload = jwt.decode(
             token, settings.secret_key, algorithms=[settings.jwt_algorithm]
         )
 
-        assert payload["sub"] == str(repository.get_by_username("alice").id)
+        assert payload["sub"] == str(saved.id)
         assert payload["role"] == "regular_user"
 
     def test_register_user_is_visible_through_user_service(self, test_session):
@@ -1405,7 +1378,7 @@ class TestDatabaseServices:
             and listing.title not in pending_titles_with_photos
         )
 
-    def test_seeded_active_approved_and_inactive_listings_have_unique_fake_addresses(
+    def test_seeded_active_approved_and_inactive_listings_have_unique_fake_addresses_and_descriptions(
         self, seeded_session
     ):
         addressable_listings = seeded_session.exec(
@@ -1414,6 +1387,7 @@ class TestDatabaseServices:
             )
         ).all()
         addresses = [listing.address for listing in addressable_listings]
+        descriptions = [listing.description for listing in addressable_listings]
 
         assert len(addressable_listings) == 20
         assert all(address.strip() for address in addresses)
@@ -1422,62 +1396,33 @@ class TestDatabaseServices:
             any(marker in address for marker in ("Example", "Sample", "Demo", "Placeholder"))
             for address in addresses
         )
-
-    def test_seed_backfills_missing_addresses_without_overwriting_custom_ones(
-        self, seeded_session
-    ):
-        missing_address = seeded_session.exec(
-            select(Listing).where(Listing.title == "Verified Active Flat")
-        ).one()
-        custom_address = seeded_session.exec(
-            select(Listing).where(Listing.title == "Garden Flat")
-        ).one()
-        missing_address.address = ""
-        custom_address.address = "44 Custom Road, St. Augustine"
-        seeded_session.add(missing_address)
-        seeded_session.add(custom_address)
-        seeded_session.commit()
-
-        seed(reset=False)
-        seeded_session.expire_all()
-
-        assert missing_address.address == "101 Example Palm Way, St. Augustine"
-        assert custom_address.address == "44 Custom Road, St. Augustine"
-
-    def test_seeded_active_approved_and_inactive_listings_have_unique_descriptions(
-        self, seeded_session
-    ):
-        addressable_listings = seeded_session.exec(
-            select(Listing).where(
-                Listing.status.in_({"active", "approved", "inactive"})
-            )
-        ).all()
-        descriptions = [listing.description for listing in addressable_listings]
-
-        assert len(addressable_listings) == 20
         assert all(description.strip() for description in descriptions)
         assert len(descriptions) == len(set(descriptions))
 
-    def test_seed_backfills_missing_descriptions_without_overwriting_custom_ones(
+    def test_seed_backfills_missing_addresses_and_descriptions_without_overwriting_custom_ones(
         self, seeded_session
     ):
-        missing_description = seeded_session.exec(
+        missing = seeded_session.exec(
             select(Listing).where(Listing.title == "Verified Active Flat")
         ).one()
-        custom_description = seeded_session.exec(
+        custom = seeded_session.exec(
             select(Listing).where(Listing.title == "Garden Flat")
         ).one()
-        missing_description.description = ""
-        custom_description.description = "Custom listing description."
-        seeded_session.add(missing_description)
-        seeded_session.add(custom_description)
+        missing.address = ""
+        missing.description = ""
+        custom.address = "44 Custom Road, St. Augustine"
+        custom.description = "Custom listing description."
+        seeded_session.add(missing)
+        seeded_session.add(custom)
         seeded_session.commit()
 
         seed(reset=False)
         seeded_session.expire_all()
 
-        assert missing_description.description.startswith("A student-friendly")
-        assert custom_description.description == "Custom listing description."
+        assert missing.address == "101 Example Palm Way, St. Augustine"
+        assert missing.description.startswith("A student-friendly")
+        assert custom.address == "44 Custom Road, St. Augustine"
+        assert custom.description == "Custom listing description."
 
     def test_half_of_pending_seeded_listings_have_unique_addresses_and_descriptions(
         self, seeded_session

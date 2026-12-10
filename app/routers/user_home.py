@@ -113,14 +113,14 @@ async def student_listings_view(
             request=request,
             name="listings.html",
             context={"user": user, "listings": [], "error": "Price filters must be whole numbers.", "filters": {}, "allowed_areas": [], "sort_options": [], "amenity_options": [], "result_count": 0},
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         )
     if (max_price_value is not None and max_price_value < 0) or (min_price_value is not None and min_price_value < 0):
         return templates.TemplateResponse(
             request=request,
             name="listings.html",
             context={"user": user, "listings": [], "error": "Price filters cannot be negative.", "filters": {}, "allowed_areas": [], "sort_options": [], "amenity_options": [], "result_count": 0},
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         )
 
     amenity_value = ",".join(amenity) if amenity else None
@@ -192,7 +192,7 @@ async def student_listings_view(
             "result_count": len(listings),
         },
         status_code=(
-            status.HTTP_422_UNPROCESSABLE_ENTITY
+            status.HTTP_422_UNPROCESSABLE_CONTENT
             if not result.get("ok") and result.get("code") in {
                 "invalid_area",
                 "invalid_sort",
