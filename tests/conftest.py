@@ -187,6 +187,38 @@ def api(client):
 
 
 @pytest.fixture
+def student_headers(api):
+    return api.headers_for("student")
+
+
+@pytest.fixture
+def landlord_headers(api):
+    return api.headers_for("landlord")
+
+
+@pytest.fixture
+def admin_headers(api):
+    return api.headers_for("admin")
+
+
+@pytest.fixture
+def active_listing(api):
+    """A landlord-owned listing published and activated through the full lifecycle."""
+    listing = api.submit("Active Fixture Listing")
+    assert (
+        api.transition(listing["id"], "verify", api.headers_for("admin")).status_code
+        == 200
+    )
+    assert (
+        api.transition(
+            listing["id"], "activate", api.headers_for("landlord")
+        ).status_code
+        == 200
+    )
+    return listing
+
+
+@pytest.fixture
 def client(engine):
     """A TestClient backed exclusively by the isolated in-memory database."""
     seed(reset=True)

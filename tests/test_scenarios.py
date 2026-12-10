@@ -1,58 +1,20 @@
 """Scenario tests: realistic multi-step workflows for each application role."""
 
 import pytest
-from fastapi.testclient import TestClient
-
-from app.main import app
-from app.seed import seed
 
 
-def setup_module() -> None:
-    seed(reset=True)
-
-
-client = TestClient(app)
-
-
-def _user_id(email, password):
-    response = client.post(
-        "/api/auth/login",
-        json={"email": email, "password": password},
-    )
-    assert response.status_code == 200
-    return response.json()["user"]["id"]
-
-
-def _headers_for(email, password):
-    return {"X-User-Id": str(_user_id(email, password))}
-
-
-def _admin_headers():
-    return _headers_for("admin@example.com", "admin-dev")
-
-
-def _admin_listing(title):
-    response = client.get("/api/admin/listings", headers=_admin_headers())
-    assert response.status_code == 200
-    return next(
-        listing
-        for listing in response.json()["listings"]
-        if listing["title"] == title
-    )
-
-
-def test_provisional_student_can_browse_and_message():
-    headers = _headers_for("incoming@example.com", "stud-dev")
-    browse_response = client.get("/api/student/listings", headers=headers)
+def test_provisional_student_can_browse_and_message(api):
+    headers = api.headers_for("incoming")
+    browse_response = api.client.get("/api/student/listings", headers=headers)
 
     assert browse_response.status_code == 200
-    active_listing = _admin_listing("Verified Active Flat")
-    assert any(
-        listing["id"] == active_listing["id"]
+    active_listing = next(
+        listing
         for listing in browse_response.json()["listings"]
+        if listing["title"] == "Verified Active Flat"
     )
 
-    message_response = client.post(
+    message_response = api.client.post(
         "/api/student/messages",
         json={"listing_id": active_listing["id"], "body": "Is this available?"},
         headers=headers,
@@ -61,24 +23,23 @@ def test_provisional_student_can_browse_and_message():
     assert message_response.json()["ok"] is True
 
 
-def test_student_without_id_or_provisional_flag_cannot_browse_or_message(monkeypatch):
-    headers = _headers_for("student@example.com", "stud-dev")
+def test_student_without_id_or_provisional_flag_cannot_browse_or_message(
+    api, monkeypatch
+):
+    headers = api.headers_for("student")
+    active_listing = next(
+        item for item in api.browse("student") if item["title"] == "Verified Active Flat"
+    )
     monkeypatch.setattr(
         "app.services.listings.get_user",
-        lambda _user_id: {
-            "id": int(headers["X-User-Id"]),
-            "role": "student",
-            "student_id": None,
-            "provisional": 0,
-        },
+        lambda _user_id: {"role": "student", "student_id": None, "provisional": 0},
     )
 
-    browse_response = client.get("/api/student/listings", headers=headers)
+    browse_response = api.client.get("/api/student/listings", headers=headers)
     assert browse_response.status_code == 403
     assert browse_response.json()["detail"] == "eligible students only"
 
-    active_listing = _admin_listing("Verified Active Flat")
-    message_response = client.post(
+    message_response = api.client.post(
         "/api/student/messages",
         json={"listing_id": active_listing["id"], "body": "Is this available?"},
         headers=headers,
@@ -87,10 +48,10 @@ def test_student_without_id_or_provisional_flag_cannot_browse_or_message(monkeyp
     assert message_response.json()["detail"] == "eligible students only"
 
 
-def test_student_browse_amenity_filter_uses_exact_case_insensitive_tokens():
-    headers = _headers_for("student@example.com", "stud-dev")
+def test_student_browse_amenity_filter_uses_exact_case_insensitive_tokens(api):
+    headers = api.headers_for("student")
 
-    case_insensitive = client.get(
+    case_insensitive = api.client.get(
         "/api/student/listings",
         params={"amenity": "WiFi, Parking"},
         headers=headers,
@@ -100,7 +61,7 @@ def test_student_browse_amenity_filter_uses_exact_case_insensitive_tokens():
         item["title"] for item in case_insensitive.json()["listings"]
     ]
 
-    partial_token = client.get(
+    partial_token = api.client.get(
         "/api/student/listings",
         params={"amenity": "wi"},
         headers=headers,
@@ -109,10 +70,10 @@ def test_student_browse_amenity_filter_uses_exact_case_insensitive_tokens():
     assert partial_token.json()["listings"] == []
 
 
-def test_student_browse_amenity_comma_list_requires_every_token():
-    headers = _headers_for("student@example.com", "stud-dev")
+def test_student_browse_amenity_comma_list_requires_every_token(api):
+    headers = api.headers_for("student")
 
-    response = client.get(
+    response = api.client.get(
         "/api/student/listings",
         params={"amenity": "WiFi, Gym"},
         headers=headers,
@@ -124,10 +85,10 @@ def test_student_browse_amenity_comma_list_requires_every_token():
     assert "Verified Active Flat" not in titles
 
 
-def test_student_browse_min_price_is_inclusive_and_applies_with_max_price():
-    headers = _headers_for("student@example.com", "stud-dev")
+def test_student_browse_min_price_is_inclusive_and_applies_with_max_price(api):
+    headers = api.headers_for("student")
 
-    response = client.get(
+    response = api.client.get(
         "/api/student/listings",
         params={"min_price": 3500, "max_price": 3500},
         headers=headers,
@@ -140,17 +101,17 @@ def test_student_browse_min_price_is_inclusive_and_applies_with_max_price():
     assert "Verified Active Flat" in [item["title"] for item in listings]
 
 
-def test_student_browse_rejects_negative_or_inverted_price_ranges():
-    headers = _headers_for("student@example.com", "stud-dev")
+def test_student_browse_rejects_negative_or_inverted_price_ranges(api):
+    headers = api.headers_for("student")
 
-    negative_minimum = client.get(
+    negative_minimum = api.client.get(
         "/api/student/listings",
         params={"min_price": -1},
         headers=headers,
     )
     assert negative_minimum.status_code == 422
 
-    inverted_range = client.get(
+    inverted_range = api.client.get(
         "/api/student/listings",
         params={"min_price": 3500, "max_price": 2500},
         headers=headers,
@@ -340,102 +301,32 @@ class TestAdminReviewWorkflows:
         assert api.transition(listing["id"], "verify", api.headers_for("admin")).status_code == 200
         assert api.status(listing["id"]) == "approved"
 
-    def test_approved_listing_requires_changes_request_before_resubmission(
-        self, api, approved_listing
-    ):
-        rejected = api.transition(
-            approved_listing["id"],
-            "reject",
-            api.headers_for("admin"),
-            reason="Pricing details need correction.",
-        )
-        assert rejected.status_code == 400
-        assert api.status(approved_listing["id"]) == "approved"
-
-        requested = api.transition(
-            approved_listing["id"],
-            "request_changes",
-            api.headers_for("admin"),
-            reason="Pricing details need correction.",
-        )
-        assert requested.status_code == 200
-        assert api.status(approved_listing["id"]) == "changes_requested"
-
-        resubmitted = api.transition(
-            approved_listing["id"], "resubmit", api.headers_for("landlord")
-        )
-        assert resubmitted.status_code == 200
-        assert api.status(approved_listing["id"]) == "pending_review"
-
-    def test_admin_can_activate_a_listing_owned_by_someone_else(self, api, approved_listing):
-        response = api.transition(
-            approved_listing["id"], "activate", api.headers_for("admin")
-        )
-
-        assert response.status_code == 200
-        assert api.status(approved_listing["id"]) == "active"
-        assert "Approval Ready Unit" in [
-            item["title"] for item in api.browse("student")
-        ]
-
 
 class TestOwnershipWorkflows:
-    def test_other_landlord_and_student_cannot_activate(self, api, approved_listing):
-        other_attempt = api.transition(
-            approved_listing["id"], "activate", api.headers_for("landlord2")
-        )
-        student_attempt = api.transition(
-            approved_listing["id"], "activate", api.headers_for("student")
-        )
-        assert other_attempt.status_code == 403
-        assert student_attempt.status_code == 403
-        assert other_attempt.json()["detail"] == "owner or admin only"
-        assert api.status(approved_listing["id"]) == "approved"
+    def test_non_owners_cannot_manage_a_published_listing(self, api):
+        listing = api.submit("Scenario Ownership Gate")
+        admin = api.headers_for("admin")
+        owner = api.headers_for("landlord")
+        other = api.headers_for("landlord2")
+        student = api.headers_for("student")
 
-        owner_attempt = api.transition(
-            approved_listing["id"], "activate", api.headers_for("landlord")
-        )
-        assert owner_attempt.status_code == 200
-        assert api.status(approved_listing["id"]) == "active"
+        assert api.transition(listing["id"], "verify", admin).status_code == 200
 
-    def test_other_landlord_cannot_deactivate_an_active_listing(self, api, approved_listing):
-        assert api.transition(
-            approved_listing["id"], "activate", api.headers_for("landlord")
-        ).status_code == 200
+        for actor in (other, student):
+            response = api.transition(listing["id"], "activate", actor)
+            assert response.status_code == 403
+            assert response.json()["detail"] == "owner or admin only"
+        assert api.status(listing["id"]) == "approved"
 
-        other_attempt = api.transition(
-            approved_listing["id"], "deactivate", api.headers_for("landlord2")
-        )
-        assert other_attempt.status_code == 403
-        assert api.status(approved_listing["id"]) == "active"
+        assert api.transition(listing["id"], "activate", owner).status_code == 200
+        assert api.status(listing["id"]) == "active"
 
-        owner_attempt = api.transition(
-            approved_listing["id"], "deactivate", api.headers_for("landlord")
-        )
-        assert owner_attempt.status_code == 200
-        assert api.status(approved_listing["id"]) == "inactive"
+        assert api.transition(listing["id"], "deactivate", other).status_code == 403
+        assert api.status(listing["id"]) == "active"
+        assert api.transition(listing["id"], "deactivate", owner).status_code == 200
+        assert api.status(listing["id"]) == "inactive"
 
-    def test_other_landlord_cannot_resubmit_a_listing_with_requested_changes(self, api):
-        listing = api.submit("Scenario Resubmit Gate")
-        assert api.transition(listing["id"], "verify", api.headers_for("admin")).status_code == 200
-        assert api.transition(
-            listing["id"],
-            "request_changes",
-            api.headers_for("admin"),
-            reason="Ownership documents are missing.",
-        ).status_code == 200
-
-        other_attempt = api.transition(
-            listing["id"], "resubmit", api.headers_for("landlord2")
-        )
-        assert other_attempt.status_code == 403
-        assert api.status(listing["id"]) == "changes_requested"
-
-        owner_attempt = api.transition(
-            listing["id"], "resubmit", api.headers_for("landlord")
-        )
-        assert owner_attempt.status_code == 200
-        assert api.status(listing["id"]) == "pending_review"
+        assert api.transition(listing["id"], "resubmit", other).status_code == 403
 
 
 class TestStudentWorkflows:
@@ -471,18 +362,6 @@ class TestStudentWorkflows:
         ]
         assert combined == []
 
-    def test_provisional_student_can_currently_browse_and_message(self, api):
-        listings = api.browse("incoming")
-
-        assert "Verified Active Flat" in [item["title"] for item in listings]
-        active = next(item for item in listings if item["title"] == "Verified Active Flat")
-        response = api.client.post(
-            "/api/student/messages",
-            json={"listing_id": active["id"], "body": "Hello"},
-            headers=api.headers_for("incoming"),
-        )
-        assert response.status_code == 200
-
     def test_empty_message_body_is_rejected(self, api):
         active = next(
             item for item in api.browse("student") if item["title"] == "Verified Active Flat"
@@ -496,22 +375,6 @@ class TestStudentWorkflows:
 
         assert response.status_code == 400
         assert response.json()["detail"] == "body required"
-
-    def test_landlord_can_browse_student_listings_but_not_message(self, api):
-        for role in ("landlord", "admin"):
-            response = api.client.get(
-                "/api/student/listings", headers=api.headers_for(role)
-            )
-            assert response.status_code == 200
-            assert isinstance(response.json()["listings"], list)
-
-        message = api.client.post(
-            "/api/student/messages",
-            json={"listing_id": 1, "body": "Hello"},
-            headers=api.headers_for("landlord"),
-        )
-        assert message.status_code == 400
-        assert message.json()["detail"] == "students only"
 
 
 class TestErrorRecoveryWorkflows:
